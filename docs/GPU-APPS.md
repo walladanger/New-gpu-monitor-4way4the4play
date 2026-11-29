@@ -5,8 +5,8 @@ The Apps tab is available in current source builds. It saves profiles in `%LOCAL
 ## Set up and launch
 
 1. Open **Apps** and select **Add app**. Use **Browse** to choose an installed `.exe`.
-2. Enter a name, working directory, and optional command arguments. Choose **Generic EXE**, **Ollama**, or **InvokeAI**.
-3. Choose the physical GPU and select **Save profile**. The selection stays bound to its UUID if driver enumeration order changes.
+2. Enter a name, working directory, and optional command arguments. Arguments follow Windows command-line quoting, so `--model="C:\My Models\model.bin"` is one argument; a saved list is shown exactly as it is passed to the app and saves back unchanged. Choose **Generic EXE**, **Ollama**, or **InvokeAI**.
+3. Choose the physical GPU and select **Save profile**. The selection stays bound to its UUID if driver enumeration order changes. A GPU change you have not saved survives live refreshes and tab switches, and **Launch** stays disabled until you save it, so a launch never uses a different card from the one shown. Selecting another profile discards the unsaved change.
 4. Select **Launch**. The monitor starts the EXE with `CUDA_VISIBLE_DEVICES` set to that UUID. The effective value appears on the card. A missing EXE, directory, or GPU disables launch and explains what to repair.
 
 The monitor does not stop or redirect a running process. For known Ollama/InvokeAI process names, an existing server is reported as **Already running elsewhere** and launch is disabled. A generic EXE may ignore CUDA settings or start another process that does; its GPU assignment remains **unverified**. InvokeAI may also need its own `generation_devices` configuration. This setting is application level selection, not an operating system permission boundary.
