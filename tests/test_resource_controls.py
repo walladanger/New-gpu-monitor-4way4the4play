@@ -16,6 +16,7 @@ class ResourceControlTests(unittest.TestCase):
     def setUp(self):
         self.directory=tempfile.TemporaryDirectory()
         self.app=Dashboard(collect=False,preferences=True,data_dir=self.directory.name)
+        self.app.show_resources()
         self.now=time.monotonic()
         values={'cpu:total':35,'cpu:clock':4.2,'ram:used_pct':50,'ram:total':64,
                 'disk:total:read':12,'disk:volume:C:used':100,'disk:volume:C:free':900,'disk:volume:C:total':1000}

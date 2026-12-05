@@ -93,12 +93,12 @@ def populate(app):
             temp=39+load*.34+2*math.sin(i*.045+gpu)
             power=17+load*(2.82 if gpu<2 else 1.65)+6*math.sin(i*.23)
             readings.append(Reading(str(gpu),f'DEMO-{gpu}','NVIDIA GeForce RTX 3090' if gpu<2 else 'NVIDIA GeForce RTX 4070',
-                                    round(load,2),round(memory,3),24 if gpu<2 else 12,round(temp,2),round(power,2),310 if gpu<2 else 200))
+                                    round(load,2),round(memory,3),24 if gpu<2 else 12,round(temp,2),round(power,2),310 if gpu<2 else 200,
+                                    f"00000000:{(1,3,7)[gpu]:02x}:00.0", 8 if gpu<2 else 4))
         app.accept(Snapshot(now-299+i,datetime(2026,11,13,10,32).timestamp()-299+i,tuple(readings)))
     app.paused=True
     app.frozen_at=now
     app.window_choice.set('5 minutes')
-    app.subtitle.configure(text='DOCUMENTATION DEMO  |  synthetic readings  |  real application UI')
     app.live.configure(text='DEMO',fg='#ffbd69')
     app.status.configure(text='DEMO DATA - synthetic readings for documentation. Live mode reads NVIDIA nvidia-smi.')
 
@@ -134,8 +134,8 @@ def main():
         window.geometry('1280x900+60+60')
         for child in window.winfo_children():
             for label in child.winfo_children():
-                if isinstance(label,tk.Label) and label.cget('text')=='GPU Live Graphs':
-                    label.configure(text='GPU Live Graphs  |  DEMO - synthetic readings')
+                if isinstance(label,tk.Label) and label.cget('text')=='New-gpu-monitor-4way4the4play':
+                    label.configure(text='New-gpu-monitor-4way4the4play  |  DEMO - synthetic readings')
         pump(app)
         capture(window,output/'03-pinned-samples.png')
         window.close()
@@ -149,10 +149,13 @@ def main():
             item.view.zoom=1.0
 
         chart.time_mode='clock'
+        window=app.open_window(chart)
+        window.geometry('1040x680+60+60')
         pump(app)
-        menu=SelectMenu(app.window_choice)
-        capture(app,output/'07-clock-history.png')
+        menu=SelectMenu(window.window_choice)
+        capture(window,output/'07-clock-history.png')
         menu.close()
+        window.close()
 
         # Diagnostics demo stays inside ignored build output; no real settings are changed.
         os.environ['GPU_LIVE_GRAPHS_DATA_DIR']=str(Path(__file__).resolve().parents[1]/'build'/'documentation-session')

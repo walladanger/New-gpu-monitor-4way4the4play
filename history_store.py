@@ -38,6 +38,10 @@ def restore(wall,payload,anchor):
     for reading in readings:
         if not all(isinstance(getattr(reading,k),str) for k in ('index','uuid','name')):
             raise ValueError('Invalid stored GPU identity')
+        if reading.pci_bus is not None and not isinstance(reading.pci_bus, str):
+            raise ValueError('Invalid stored PCI address')
+        if reading.pcie_width is not None and (type(reading.pcie_width) is not int or not 0 < reading.pcie_width <= 32):
+            raise ValueError('Invalid stored PCIe link width')
         for key in ('utilization','memory','capacity','temperature','power','power_limit'):
             value=getattr(reading,key)
             if value is not None and (not isinstance(value,(int,float)) or not math.isfinite(value) or value<0):

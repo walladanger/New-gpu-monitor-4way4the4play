@@ -11,7 +11,7 @@ from resource_analytics import (GAUGE_DEFAULTS, GAUGE_STYLES, HEATMAP_DEFAULT,
     HEATMAP_WINDOWS, GaugeSpec, metric_value, available_metrics, gauge_limit,
     render_gauge, render_occupancy)
 from system_graph import series_label
-from ui_resources import PhotoImage
+from ui_resources import PhotoImage,preview_canvas_resize
 from resource_menu import ResourceMenu,ColorMenu,option
 
 
@@ -49,7 +49,11 @@ class ResourceGauge(tk.Frame):
         self.metric_button.pack(side="left")
         self.style_button=tk.Button(options,text="Style / color  ▾",command=lambda:ResourceMenu(self.style_button,"Gauge appearance",self.style_options),**BUTTON_STYLE)
         self.style_button.pack(side="right")
-        self.canvas.bind("<Configure>",lambda _:self.controller.schedule_redraw())
+        self.canvas.bind("<Configure>",self.canvas_resized)
+
+    def canvas_resized(self,event):
+        preview_canvas_resize(self.canvas,self.image_item,event.width,event.height)
+        self.controller.schedule_redraw()
 
     def metric_options(self):
         return [option(series_label(key),lambda k=key:self.set_metric(k),key==self.spec.metric)
@@ -130,10 +134,14 @@ class ResourceGauge(tk.Frame):
         def apply(picture):
             if self.compact or self.controller._closed:
                 return
+            if picture.size!=(self.canvas.winfo_width(),self.canvas.winfo_height()):
+                self.controller.schedule_redraw()
+                return
             self.photo=PhotoImage(picture,master=self.canvas)
             self._last_frame_key=frame_key
             self.canvas.backdrop_image=picture
             self.canvas.itemconfigure(self.image_item,image=self.photo)
+            self.canvas._resize_preview=None
         if self.controller.async_render:
             self.controller.queue_frame(self,frame_key,presentation,args,{},apply,draw=render_gauge)
         else:
@@ -141,7 +149,7 @@ class ResourceGauge(tk.Frame):
 
 
 class ResourceOverview(tk.Frame):
-    """Default four-gauge rack immediately below the four GPU line graphs."""
+    """Four configurable gauges at the top of the Resources view."""
     def __init__(self,parent,controller):
         super().__init__(parent,bg=PANEL,highlightbackground=GRID,highlightthickness=1)
         self.controller=controller
@@ -225,7 +233,11 @@ class OccupancyHeatmapPanel(tk.Frame):
         self.canvas._ambient_own_surface=True
         self.canvas.pack(fill="both",expand=True,padx=8,pady=(0,12))
         self.image_item=self.canvas.create_image(0,0,anchor="nw")
-        self.canvas.bind("<Configure>",lambda _:self.controller.schedule_redraw())
+        self.canvas.bind("<Configure>",self.canvas_resized)
+
+    def canvas_resized(self,event):
+        preview_canvas_resize(self.canvas,self.image_item,event.width,event.height)
+        self.controller.schedule_redraw()
 
     def sensor_options(self):
         return [option(series_label(key),lambda k=key:self.set_metric(k),key==self.metric) for key in self._known]
@@ -279,9 +291,13 @@ class OccupancyHeatmapPanel(tk.Frame):
         def apply(picture):
             if not self.expanded or self.controller._closed:
                 return
+            if picture.size!=(self.canvas.winfo_width(),self.canvas.winfo_height()):
+                self.controller.schedule_redraw()
+                return
             self.photo=PhotoImage(picture,master=self.canvas)
             self.canvas.backdrop_image=picture
             self.canvas.itemconfigure(self.image_item,image=self.photo)
+            self.canvas._resize_preview=None
         if self.controller.async_render:
             self.controller.queue_frame(self,key,presentation,args,{},apply,draw=render_occupancy)
         else:

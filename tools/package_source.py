@@ -9,12 +9,12 @@ sys.path.insert(0,str(root))
 from version import VERSION
 destination=root/'dist'
 destination.mkdir(exist_ok=True)
-archive=destination/f'GPU-Live-Graphs-{VERSION}-source.zip'
+archive=destination/f'New-gpu-monitor-4way4the4play-{VERSION}-source.zip'
 excluded={'.git','__pycache__','.venv','logs','captures','exports','dist','build'}
 with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as output:
     for file in sorted(root.rglob('*')):
         if file.is_file() and not set(file.relative_to(root).parts)&excluded:
-            output.write(file,Path('GPU-Live-Graphs')/file.relative_to(root))
+            output.write(file,Path('New-gpu-monitor-4way4the4play')/file.relative_to(root))
 with zipfile.ZipFile(archive) as output:
     assert output.testzip() is None
 checksum=hashlib.sha256(archive.read_bytes()).hexdigest()

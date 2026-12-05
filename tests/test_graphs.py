@@ -1,9 +1,9 @@
 import time
 import unittest
 
-from gpu_data import Reading, Snapshot, PinStore, compare_pins, gpu_labels, panel_columns, parse_readings
+from gpu_data import Reading, Snapshot, PinStore, compare_pins, gpu_labels, gpu_location, panel_columns, parse_readings
 from PIL import Image, ImageDraw
-from graph_scene import COLORS, Scene, paint_inspector, render_graph
+from graph_scene import COLORS, Scene, paint_inspector, render_graph, shared_load_color
 
 
 def reading(uuid="GPU-a", index="0", power=100.25, memory=12.125):
@@ -22,6 +22,13 @@ class DataTests(unittest.TestCase):
     def test_identical_card_names_are_distinct(self):
         devices = {"GPU-a": reading(), "GPU-b": reading("GPU-b", "1")}
         self.assertEqual(list(gpu_labels(devices).values()), ["RTX 3090 #1", "RTX 3090 #2"])
+
+    def test_pcie_labels_use_bus_and_negotiated_width_with_driver_index_fallback(self):
+        prefix = "0,GPU-a,NVIDIA GeForce RTX 3090,40,1024,24576,50,73,310"
+        label = gpu_location(parse_readings(prefix+",00000000:03:00.0,8")[0])
+        self.assertEqual(label, "RTX 3090 · 03:00.0 ×8")
+        self.assertEqual(gpu_location(parse_readings(prefix+",N/A,N/A")[0]), "RTX 3090 · GPU 0")
+        self.assertEqual(gpu_location(parse_readings(prefix)[0]), "RTX 3090 · GPU 0")
 
     def test_pins_use_recorded_sample_and_only_expire_offscreen(self):
         records = [Snapshot(stamp, 1000+stamp, (reading(power=stamp),)) for stamp in (10, 20, 30)]
@@ -75,6 +82,21 @@ class PaintingTests(unittest.TestCase):
         hit = scene.nearest(point.x+1, point.y+1)
         self.assertIs(hit.snapshot, point.snapshot)
         self.assertIsNone(scene.nearest(0, 0))
+
+    def test_shared_load_uses_concurrent_gpu_readings_and_preserves_gaps(self):
+        from dataclasses import replace
+        snapshots = [
+            Snapshot(stamp, stamp, (replace(reading(), utilization=a),
+                                    replace(reading("GPU-b","1"), utilization=b)))
+            for stamp,a,b in [(1,100,0), (5,100,100), (10,90,None)]
+        ]
+        devices = {r.uuid:r for r in snapshots[-1].readings}
+        scene = render_graph("power",600,260,snapshots,devices,self.colors,"GPU-a",12,12,
+                             line_styles={"GPU-a":"Shared load"})
+        pixels = [scene.image.getpixel((int(p.x),int(p.y))) for p in scene.points]
+        base_color = tuple(bytes.fromhex(self.colors["GPU-a"][1:]))
+        self.assertEqual(pixels, [shared_load_color(0),shared_load_color(1),base_color])
+        self.assertFalse(scene.segments)
 
     def test_multiple_pins_scroll_and_have_removable_rows(self):
         store = PinStore()

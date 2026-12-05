@@ -18,7 +18,7 @@ class SettingsMenu(GlassOverlay):
                             relief='flat',highlightthickness=1,highlightbackground=GRID,font=('Segoe UI',10))
         self.create_window(16,101,anchor='nw',window=self.entry,width=self.width-32,height=30)
         self.entry.bind('<Return>',lambda _:self.save())
-        self.bind('<Button-1>',self.click)
+        self.bind_panel_input()
         self.render()
 
     def paint(self,draw):

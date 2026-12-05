@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import uuid
 
-from chart_view import LINE_STYLES, normalize_color
+from chart_view import GPU_STYLES, normalize_color
 from resource_preferences import validate_resources
 
 HISTORY_NAMES={'30 seconds','1 minute','2 minutes','5 minutes','10 minutes','15 minutes','30 minutes','45 minutes','1 hour'}
@@ -35,7 +35,7 @@ def view(value):
                     pass
     raw=value.get('styles',{})
     if isinstance(raw,dict):
-        styles={uid:style for uid,style in list(raw.items())[:256] if identity(uid) and isinstance(style,str) and style in LINE_STYLES}
+        styles={uid:style for uid,style in list(raw.items())[:256] if identity(uid) and isinstance(style,str) and style in GPU_STYLES}
     raw=value.get('opacity',{})
     opacity={uid:float(number) for uid,number in list(raw.items())[:256]
              if identity(uid) and type(number) in (int,float) and math.isfinite(number) and 0<=number<=1} if isinstance(raw,dict) else {}
