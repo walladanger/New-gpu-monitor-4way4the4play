@@ -565,7 +565,7 @@ class DetachedWindow(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.close)
         header = tk.Frame(self,bg=BG)
         header.pack(fill="x",padx=18,pady=(8,0))
-        title = tk.Label(header,text="GPU Live Graphs",bg=BG,fg=TEXT,font=("Segoe UI",12,"bold"))
+        title = tk.Label(header,text="New-gpu-monitor-4way4the4play",bg=BG,fg=TEXT,font=("Segoe UI",12,"bold"))
         title.pack(side="left")
         self.chrome = WindowChrome(self,header,(title,))
         controls = tk.Frame(self, bg=BG)

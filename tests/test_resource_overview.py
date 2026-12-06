@@ -122,8 +122,33 @@ class ResourceAnalyticsTests(unittest.TestCase):
             app.resource_heatmap.set_expanded(True)
             app.update()
             self.assertTrue(app.resource_heatmap.expanded)
+            detached=app.open_window(app.charts[0])
+            try:
+                labels=[w.cget("text") for child in detached.winfo_children()
+                        for w in child.winfo_children() if hasattr(w,"cget") and w.winfo_class()=="Label"]
+                self.assertIn("New-gpu-monitor-4way4the4play",labels)
+            finally:
+                detached.close()
         finally:
             app.close()
+
+    def test_self_test_cli_succeeds_with_resources_page(self):
+        import json, os, subprocess, sys, tempfile
+        from pathlib import Path
+        root=Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            env=os.environ.copy()
+            env["GPU_LIVE_GRAPHS_DATA_DIR"]=str(Path(tmp)/"data")
+            env["GPU_LIVE_GRAPHS_LOG_DIR"]=str(Path(tmp)/"logs")
+            report=Path(tmp)/"self-test-report.json"
+            proc=subprocess.run(
+                [sys.executable,"-B",str(root/"gpu_live_graphs.py"),"--self-test",str(report)],
+                cwd=str(root),env=env,capture_output=True,text=True,timeout=60,
+            )
+            self.assertEqual(proc.returncode,0,proc.stderr or proc.stdout)
+            payload=json.loads(report.read_text(encoding="utf-8"))
+            self.assertTrue(payload["success"],payload.get("error"))
+            self.assertGreaterEqual(len(payload["checks"]),8)
 
 
 if __name__=="__main__":
