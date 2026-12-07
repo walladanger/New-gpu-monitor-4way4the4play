@@ -1,4 +1,4 @@
-# A guided look at GPU Live Graphs
+# A guided look at New-gpu-monitor-4way4the4play
 
 These eight screenshots are captures of the **actual 0.6.0 application** with synthetic readings. The documentation tool queries no NVIDIA devices. All illustrated controls are implemented; the waveforms are demonstration data, not performance results.
 
@@ -14,7 +14,7 @@ These eight screenshots are captures of the **actual 0.6.0 application** with sy
 
 ![GPU focus and frosted quick menu](images/02-line-options.png)
 
-**Look for:** the bright blue selected trace, dimmed alternatives, hex color input, hue slider, five preview tiles, and transparency slider. Global GPU settings is checked by default, applying appearance across all data windows. Uncheck it for local edits. Export deliberately stays in the toolbar.
+**Look for:** the bright blue selected trace, dimmed alternatives, hex color input, hue slider, five preview tiles, and transparency slider. Global GPU settings is checked by default. Use **Monitor controls** in the sidebar to change it.
 
 **Try it:** click a GPU name, enter `#70A9FF`, choose Gradient, then click the name again to restore equal emphasis.
 
@@ -38,7 +38,7 @@ These eight screenshots are captures of the **actual 0.6.0 application** with sy
 
 ![Vertical layout at the top of the page](images/05-vertical-layout.png)
 
-**Look for:** full-width panels stacked vertically and a page scrollbar. The toolbar also wraps to keep its controls usable.
+**Look for:** full-width panels stacked vertically and a page scrollbar. Expand the sidebar to see names, or collapse it to leave more room for the graphs.
 
 **Try it:** drag the main window's side inward. The four panels remain in the dashboard; the lower ones move below the fold.
 
@@ -68,7 +68,7 @@ These eight screenshots are captures of the **actual 0.6.0 application** with sy
 
 ## Exports and source
 
-The toolbar Export menu offers selected-GPU CSV/PDF and graph PNG output. CSV/PDF use the selected series' visible time range. PNG includes visible pin details and is useful for feedback annotations.
+**Export graphs** in the sidebar offers selected-GPU CSV/PDF and graph PNG output. CSV/PDF use the selected series’ visible time range. PNG includes visible pin details.
 
 See [the full user guide](USER-GUIDE.md), [current design findings](DESIGN-REVIEW.md), or [the development roadmap](../ROADMAP.md).
 

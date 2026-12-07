@@ -17,11 +17,11 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from gpu_data import Pin, Snapshot, METRICS, compare_pins, gpu_labels
 
-BG = "#10151d"
-PANEL = "#181f2a"
-TEXT = "#e9eff7"
-MUTED = "#9baabe"
-GRID = "#2b3544"
+BG = "#101216"
+PANEL = "#191d24"
+TEXT = "#eef1f6"
+MUTED = "#a7b2c1"
+GRID = "#303743"
 COLORS = ("#56d6be", "#70a9ff", "#ffbd69", "#df94ee", "#ff8792", "#c2db79")
 
 
@@ -70,6 +70,8 @@ class Scene:
     segments: list = field(default_factory=list)
     hit_index: dict = field(default_factory=dict)
     preferred_uuid: str | None = None
+    panel: Scene | None = None
+    plot_range: tuple[int, int] | None = None
 
     def index_hits(self):
         self.hit_index={}
@@ -183,10 +185,12 @@ def shade_area(image, points, color, bottom, kind):
         for y in range(top, int(bottom)+1):
             alpha = round(105*(bottom-y)/max(1,bottom-top))
             painter.line((0,y,image.width,y), fill=rgb+(alpha,))
-    elif kind == "Hatched":
+    elif kind in ("Hatched", "Crosshatch"):
         painter.rectangle((0,0,image.width,image.height), fill=rgb+(16,))
         for start in range(-image.height, image.width, 10):
             painter.line((start,image.height,start+image.height,0), fill=rgb+(95,), width=1)
+            if kind == "Crosshatch":
+                painter.line((start,0,start+image.height,image.height), fill=rgb+(95,), width=1)
     else:
         painter.rectangle((0,0,image.width,image.height), fill=rgb+(52,))
     overlay.putalpha(ImageChops.multiply(overlay.getchannel("A"), mask))
@@ -202,15 +206,22 @@ def dim_color(color, strength=.78):
     return "#" + "".join(f"{channel:02X}" for channel in mixed) if isinstance(color, str) else mixed
 
 
+def shared_load_color(fraction):
+    stops = ((149, 217, 255), (82, 193, 204), (255, 196, 91), (249, 64, 68))
+    scaled = max(0, min(1, fraction)) * (len(stops)-1)
+    index = min(int(scaled), len(stops)-2)
+    return tuple(round(a+(b-a)*(scaled-index)) for a,b in zip(stops[index], stops[index+1]))
+
+
 def render_graph(key, width, height, history, devices, colors, selected, seconds, now,
                  pins=(), inspector_position=None, row_offset=0, active_pin=None, text_scale=1.0,
-                 focused=None, line_styles=None, clock_now=None, background=None, opacities=None, time_mode='relative'):
+                 focused=None, line_styles=None, clock_now=None, background=None, opacities=None, time_mode='relative',
+                 floating_panel=False):
     width, height = max(100, width), max(100, height)
     image = background.copy() if background is not None else Image.new("RGB", (width, height), PANEL)
     scene = Scene(image)
     draw = ImageDraw.Draw(image)
-    small = font(round(12 * text_scale))
-    left, right, top, bottom = 48, width - 15, 16, height - 30
+    small = font(round(10 * text_scale))
     ids = {uid for uid in devices if selected is None or uid == selected}
     focus_ids = ({focused} if isinstance(focused, str) else set(focused or ())) & ids
     scene.preferred_uuid = next(iter(sorted(focus_ids)), None)
@@ -226,15 +237,27 @@ def render_graph(key, width, height, history, devices, colors, selected, seconds
             if reading.uuid in ids and value is not None:
                 ceiling = max(ceiling, value)
     ceiling = math.ceil(ceiling)
+    ticks = time_axis(history,seconds,now,clock_now,time_mode)
+    labels = [f"{ceiling*step/4:g}" for step in range(5)]
+    left = math.ceil(max(draw.textlength(label,font=small) for label in labels))+6
+    right, top = width-5, math.ceil(7*text_scale)
+    footer = max((draw.multiline_textbbox((0,0),label,font=small)[3] for _,label in ticks), default=12)
+    bottom = height-footer-6
+    scene.plot_range = (left, right)
     for step in range(5):
         y = bottom - (bottom - top) * step / 4
         draw.line((left, y, right, y), fill=GRID)
-        draw.text((left-9, y), f"{ceiling*step/4:g}", fill=MUTED, font=small, anchor="rm")
-    for fraction,label in time_axis(history,seconds,now,clock_now,time_mode):
+        draw.text((left-4, y), labels[step], fill=MUTED, font=small, anchor="rm")
+    last_label_end = -1
+    for fraction,label in ticks:
         x = left + (right-left) * fraction
         dashed(draw, (x, top, x, bottom), GRID, 2, 5)
-        draw.text((x, bottom+16), label, fill=MUTED, font=small,
-                  anchor='rm' if fraction>.94 else 'lm' if fraction<.06 else 'mm')
+        label_width = max(draw.textlength(part,font=small) for part in label.splitlines())
+        # Leave the bottom-right resize grip clear while traces use the full width.
+        label_x = max(1, min(width-label_width-22, x-label_width/2))
+        if label_x > last_label_end:
+            draw.multiline_text((label_x,bottom+2),label,font=small,fill=MUTED)
+            last_label_end = label_x+label_width+4
     locations = {}
     for uid in sorted(ids, key=lambda uid: uid in focus_ids):
         opacity=max(0,min(1,(opacities or {}).get(uid,1)))
@@ -252,14 +275,14 @@ def render_graph(key, width, height, history, devices, colors, selected, seconds
         def flush():
             nonlocal previous_hit
             if len(segment) > 1:
-                if kind in ("Filled", "Gradient", "Hatched"):
+                if kind in ("Filled", "Gradient", "Hatched", "Crosshatch"):
                     shade_area(image, segment, color, bottom, kind)
                     draw.line(segment, fill=color, width=weight)
                 elif kind == "Dashed":
                     dashed_series(draw, segment, color, weight)
-                else:
+                elif kind != "Shared load":
                     draw.line(segment, fill=color, width=weight)
-            elif segment:
+            elif segment and kind != "Shared load":
                 x, y = segment[0]
                 draw.ellipse((x-2, y-2, x+2, y+2), fill=color)
             segment.clear()
@@ -275,6 +298,18 @@ def render_graph(key, width, height, history, devices, colors, selected, seconds
                 y = bottom - value/ceiling*(bottom-top)
                 segment.append((x, y))
                 hit=HitPoint(x,y,snapshot,uid)
+                if kind == "Shared load":
+                    others = [r.utilization for r in snapshot.readings
+                              if r.uuid != uid and r.utilization is not None]
+                    tint = color
+                    if others and reading.utilization is not None:
+                        tint = shared_load_color(min(reading.utilization, max(others))/100)
+                        if focus_ids and not highlighted:
+                            tint = dim_color(tint)
+                    if previous_hit is not None:
+                        draw.line((previous_hit.x, previous_hit.y, x, y), fill=tint, width=weight)
+                    else:
+                        draw.ellipse((x-1, y-1, x+1, y+1), fill=tint)
                 scene.points.append(hit)
                 if previous_hit is not None:
                     scene.segments.append((previous_hit,hit))
@@ -304,12 +339,19 @@ def render_graph(key, width, height, history, devices, colors, selected, seconds
         draw.text(((left+right)/2, (top+bottom)/2), "Waiting for readings" if not history else "No readings available",
                   fill=MUTED, font=font(round(14*text_scale)), anchor="mm")
     if shown_pins:
-        paint_inspector(scene, shown_pins, key, colors, inspector_position, row_offset, active_pin, text_scale, gpu_labels(devices))
+        target = scene
+        if floating_panel:
+            line = max(17, round(18*text_scale))
+            content = (3*line+8) * (len(shown_pins) + (len(shown_pins)>1))
+            size = (min(width, round(332*text_scale)), min(round(268*text_scale), 3*line+29+content))
+            target = scene.panel = Scene(Image.new("RGBA", size))
+        paint_inspector(target, shown_pins, key, colors, inspector_position, row_offset, active_pin,
+                        text_scale, gpu_labels(devices), standalone=floating_panel)
     scene.index_hits()
     return scene
 
 
-def paint_inspector(scene, pins, key, colors, position, row_offset, active_pin, scale, names):
+def paint_inspector(scene, pins, key, colors, position, row_offset, active_pin, scale, names, standalone=False):
     image = scene.image
     width, height = image.size
     small, bold = font(round(12*scale)), font(round(13*scale), True)
@@ -324,16 +366,21 @@ def paint_inspector(scene, pins, key, colors, position, row_offset, active_pin, 
     panel_height = min(max_height, header_height+content_height+footer_height)
     x, y = position if position else (width-panel_width-12, 10)
     x, y = int(max(8, min(width-panel_width-8, x))), int(max(8, min(height-panel_height-8, y)))
+    if standalone:
+        x, y, panel_width, panel_height = 0, 0, width, height
     box = (x, y, x+panel_width, y+panel_height)
     scene.inspector = box
     # This is a live blur of our own graph's real pixels, with a translucent black tint.
-    crop = image.crop(box).filter(ImageFilter.GaussianBlur(10)).convert("RGBA")
-    tint = Image.new("RGBA", crop.size, (8, 12, 19, 184))
-    glass = Image.alpha_composite(crop, tint).convert("RGB")
-    mask = Image.new("L", crop.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, panel_width-1, panel_height-1), radius=12, fill=255)
-    image.paste(glass, (x, y), mask)
     draw = ImageDraw.Draw(image)
+    if standalone:
+        draw.rounded_rectangle(box, radius=12, fill=(8,12,19,184))
+    else:
+        crop = image.crop(box).filter(ImageFilter.GaussianBlur(10)).convert("RGBA")
+        tint = Image.new("RGBA", crop.size, (8, 12, 19, 184))
+        glass = Image.alpha_composite(crop, tint).convert("RGB")
+        mask = Image.new("L", crop.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, panel_width-1, panel_height-1), radius=12, fill=255)
+        image.paste(glass, (x, y), mask)
     draw.rounded_rectangle(box, radius=12, outline="#68788e", width=1)
     draw.text((x+14, y+10), f"Pinned samples · {len(pins)}", font=bold, fill=TEXT)
     draw.text((x+14, y+10+line), "Drag to move · right-click to release", font=small, fill=MUTED)
@@ -373,5 +420,5 @@ def paint_inspector(scene, pins, key, colors, position, row_offset, active_pin, 
         body_draw.text((14, row_y+8+line*2), f"ΔTemp {delta('temperature',diffs['temperature'])} °C   |   ΔPower {delta('power',diffs['power'])} W",
                   font=small, fill=TEXT)
     image.paste(body, (x+1, body_top))
-    footer = "Scroll inside for samples and comparisons" if scene.scroll_max else "Recorded samples · all four metrics cross-referenced"
+    footer = "Scroll for samples and comparisons" if scene.scroll_max else "Recorded GPU sample"
     draw.text((x+15, y+panel_height-footer_height+4), footer, fill=MUTED, font=small)

@@ -4,12 +4,77 @@ from ctypes import wintypes
 import os
 import time
 import unittest
+from unittest.mock import patch
 
 from dashboard import Dashboard
 
 
 @unittest.skipUnless(os.name=="nt", "Windows edge target regression")
 class ResizeRegressionTests(unittest.TestCase):
+    def test_detached_drag_previews_then_renders_only_its_final_size(self):
+        app = Dashboard(collect=False, async_render=True)
+        try:
+            window = app.open_window(app.charts[0])
+            window.geometry('960x620+120+120')
+            chart = window.chart
+            canvas = chart.canvas
+
+            def wait_for_frame():
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    app.update()
+                    size = canvas.winfo_width(), canvas.winfo_height()
+                    if chart.scene and chart.scene.image.size == size and canvas._resize_preview is None:
+                        return
+                    time.sleep(.01)
+                self.fail("Detached graph did not present a full frame at its final size")
+
+            wait_for_frame()
+            original = chart.scene
+            grip = window.chrome.grips['se']
+            x, y = grip.winfo_rootx()+6, grip.winfo_rooty()+6
+            with patch.object(app, 'schedule_redraw', wraps=app.schedule_redraw) as dashboard_redraw:
+                grip.event_generate('<ButtonPress-1>', x=6, y=6, rootx=x, rooty=y)
+                grip.event_generate('<B1-Motion>', x=6, y=6, rootx=x+120, rooty=y+80)
+                app.update()
+                window.redraw_chart()
+                self.assertIs(chart.scene, original)
+                self.assertIsNotNone(canvas._resize_preview)
+
+                grip.event_generate('<ButtonRelease-1>', x=6, y=6, rootx=x+160, rooty=y+100)
+                wait_for_frame()
+                self.assertEqual((window.winfo_width(), window.winfo_height()), (1120, 720))
+                self.assertIsNot(chart.scene, original)
+                dashboard_redraw.assert_not_called()
+        finally:
+            app.close()
+
+    def test_graph_frame_matches_canvas_after_repeated_resizes(self):
+        app = Dashboard(collect=False, async_render=True)
+        try:
+            for geometry in ('900x700+120+120', '1180x960+120+120', '750x620+120+120'):
+                app.geometry(geometry)
+                app.update()
+                app.layout_graphs()
+                app.redraw()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    app.update()
+                    if (all(getattr(chart.canvas, 'backdrop_image', None) is not None and
+                            chart.canvas.backdrop_image.size ==
+                            (chart.canvas.winfo_width(), chart.canvas.winfo_height())
+                            for chart in app.charts)
+                            and app.redraw_job is None and
+                            (app.render_pipeline is None or not app.render_pipeline.busy())):
+                        break
+                    time.sleep(.01)
+                for chart in app.charts:
+                    self.assertEqual(chart.canvas.backdrop_image.size,
+                                     (chart.canvas.winfo_width(), chart.canvas.winfo_height()))
+                    self.assertIsNone(chart.canvas._resize_preview)
+        finally:
+            app.close()
+
     def test_all_visible_edges_have_a_real_resize_target(self):
         app = Dashboard(collect=False)
         try:

@@ -1,4 +1,4 @@
-# GPU Live Graphs · Roadmap
+# New-gpu-monitor-4way4the4play · Roadmap
 
 Reviewed November 18, 2026 against standalone **0.8.0 preview**. This roadmap belongs to this repository, not the separate C# GPU-Monitoring app. Priorities describe recommended order, not delivery dates.
 
@@ -11,6 +11,8 @@ Reviewed November 18, 2026 against standalone **0.8.0 preview**. This roadmap be
 | 2 next | Saved preferences | Implemented: atomic JSON, UUID-based views, geometry recovery, detached views |
 | 1 next | Stability | 100-cycle synthetic and 180-second live checks passed; multi-hour and full mixed-DPI qualification remain open |
 | 5 later | App GPU controls and process details | Initial source implementation; hardware qualification and runtime adapters open |
+
+The requested app launcher, GPU selection, and overnight activity view now have a [draft plan](docs/APP-GPU-CONTROLS-PLAN.md). The new request supersedes the earlier deferral of process details; tray and alerts remain separate work.
 
 ## Working now
 

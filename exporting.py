@@ -41,7 +41,7 @@ def export_pdf(path, records, uuid, key, devices, colors, line_styles, pins, lef
     def page(caption):
         image = Image.new("RGB", (width, height), BG)
         draw = ImageDraw.Draw(image)
-        draw.text((55, 40), "GPU Live Graphs", font=font(32, True), fill=TEXT)
+        draw.text((55, 40), "New-gpu-monitor-4way4the4play", font=font(32, True), fill=TEXT)
         draw.text((55, 92), f"{name} · {title} · {caption}", font=font(22, True), fill=colors[uuid])
         return image, draw
 

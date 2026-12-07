@@ -1,8 +1,8 @@
 # App GPU controls and 24-hour activity plan
 
-**Status:** In progress, 2026-11-26. Initial source implementation covers profiles, launch, and minute observations; hardware and runtime-adapter qualification remain open.
-**Owner:** Unassigned
-**Source baseline:** repository commit `b7a1150`, with uncommitted app rename and redraw changes in the working tree.
+**Status:** In progress, 2026-11-26. Initial source implementation covers profiles, launch, and minute observations; hardware and runtime-adapter qualification remain open.  
+**Owner:** Unassigned  
+**Source baseline:** repository commit `b7a1150`, with uncommitted app rename and redraw changes in the working tree.  
 **Outcome:** From an Apps tab, a user can save Ollama and InvokeAI launch profiles, select the NVIDIA GPU each profile sees, launch both, and check whether each actually worked overnight.
 
 ## What the switch can do

@@ -104,7 +104,7 @@ def band_step(ceiling, target_rows):
 def render_heatmap(key, width, height, history, devices, colors, selected, seconds, now, *,
                    text_scale=1, focused=(), clock_now=None, background=None, time_mode='relative'):
     image = background.copy() if background is not None else Image.new('RGB', (width, height), PANEL)
-    label_font = font(round(11 * text_scale))
+    label_font = font(round(10 * text_scale))
     heading_font = font(round(12 * text_scale), True)
     draw = ImageDraw.Draw(image)
     scene = HeatmapScene(image, unit=next(unit for metric, _, unit in METRICS if metric == key))
@@ -113,10 +113,10 @@ def render_heatmap(key, width, height, history, devices, colors, selected, secon
         draw.text((width / 2, height / 2), 'Waiting for GPU readings', font=label_font, fill=MUTED, anchor='mm')
         return scene
 
-    left, right = round(47 * text_scale), width - 12
-    header, footer = round(19 * text_scale), round(42 * text_scale)
+    right = width - 5
+    header, footer = round(16 * text_scale), round(38 * text_scale)
     lane_height = (height - footer) // len(ids) - header - 5
-    if lane_height < 12 or right - left < 20:
+    if lane_height < 12:
         draw.text((width / 2, height / 2), 'Select one GPU or enlarge this panel', font=label_font, fill=MUTED, anchor='mm')
         return scene
 
@@ -133,6 +133,10 @@ def render_heatmap(key, width, height, history, devices, colors, selected, secon
                     ceiling = max(ceiling, value)
     scene.value_step = band_step(ceiling, min(48, max(4, lane_height // 2)))
     scene.rows_count = ceil(ceiling / scene.value_step)
+    ticks = (0, scene.rows_count // 2, scene.rows_count) if lane_height >= 45 else (0, scene.rows_count)
+    left = 7 + ceil(max(draw.textlength(f'{row*scene.value_step:g}', font=label_font) for row in ticks))
+    if right - left < 20:
+        return scene
     scene.columns = min(120, max(1, ceil(seconds)), (right - left) // 3)
     scene.column_seconds = seconds / scene.columns
     scene.x_edges = tuple(left + round(column * (right - left) / scene.columns)
@@ -164,7 +168,6 @@ def render_heatmap(key, width, height, history, devices, colors, selected, secon
             x0, x1 = scene.x_edges[column:column + 2]
             shade = round(30 + 145 * min(1, measured / scene.column_seconds))
             draw.line((x0, bottom + 1, x1 - 1, bottom + 1), fill=(shade, shade, shade))
-        ticks = (0, scene.rows_count // 2, scene.rows_count) if lane_height >= 45 else (0, scene.rows_count)
         for row in ticks:
             y = bottom - round(row * lane_height / scene.rows_count)
             draw.text((left - 6, y), f'{row * scene.value_step:g}', fill=MUTED, font=label_font, anchor='rm')

@@ -6,8 +6,8 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from chart_view import LINE_STYLES, normalize_color
-from graph_scene import BG, PANEL, TEXT, MUTED, GRID, font, shade_area, dashed_series
+from chart_view import GPU_STYLES, normalize_color
+from graph_scene import BG, PANEL, TEXT, MUTED, GRID, font, shade_area, dashed_series, shared_load_color
 
 
 def backdrop(root, x, y, width, height):
@@ -16,7 +16,7 @@ def backdrop(root, x, y, width, height):
     origin = (root.winfo_rootx()+x, root.winfo_rooty()+y)
 
     def visit(widget, clip):
-        if not widget.winfo_ismapped() or isinstance(widget, GlassOverlay):
+        if not widget.winfo_ismapped() or isinstance(widget, FloatingPanel):
             return
         left, top = widget.winfo_rootx()-origin[0], widget.winfo_rooty()-origin[1]
         right, bottom = left+widget.winfo_width(), top+widget.winfo_height()
@@ -55,7 +55,62 @@ def backdrop(root, x, y, width, height):
     return output
 
 
-class GlassOverlay(tk.Canvas):
+def beside_point(bounds, size, point, edges, overlap=.12, gap=12):
+    """Prefer the nearest side of the chart that leaves the marker visible."""
+    width, height = size
+    px, py = point
+    left, right = edges
+    def clamp(x, y):
+        return (int(max(0, min(bounds[0]-width, x))),
+                int(max(0, min(bounds[1]-height, y))))
+    candidates = [clamp(right-width*overlap, py-height/2),
+                  clamp(left-width*(1-overlap), py-height/2),
+                  clamp(px-width/2, py+gap), clamp(px-width/2, py-height-gap)]
+    def score(position):
+        x, y = position
+        dx = max(x-px, px-x-width, 0)
+        dy = max(y-py, py-y-height, 0)
+        return (max(dx, dy) < gap, dx*dx + dy*dy)
+    sides = [p for p in candidates[:2] if not score(p)[0]]
+    if sides:
+        return min(sides, key=lambda p: (max(0, min(right,p[0]+width)-max(left,p[0])), score(p)))
+    return min(candidates, key=score)
+
+
+class FloatingPanel(tk.Canvas):
+    def enable_drag(self, handle):
+        handle.configure(cursor="fleur")
+        handle.bind("<ButtonPress-1>", self.start_move)
+        handle.bind("<B1-Motion>", self.move_panel)
+        handle.bind("<ButtonRelease-1>", self.finish_move)
+
+    def start_move(self, event):
+        self.drag_offset = (event.x_root-self.winfo_rootx(), event.y_root-self.winfo_rooty())
+        event.widget.grab_set()
+        self.tk.call("raise", self._w)
+        return "break"
+
+    def move_panel(self, event):
+        if getattr(self, "drag_offset", None) is None:
+            return
+        dx, dy = self.drag_offset
+        x = event.x_root-self.master.winfo_rootx()-dx
+        y = event.y_root-self.master.winfo_rooty()-dy
+        self.x = max(0, min(self.master.winfo_width()-self.winfo_width(), x))
+        self.y = max(0, min(self.master.winfo_height()-self.winfo_height(), y))
+        self.place_configure(x=self.x, y=self.y)
+        self.manually_placed = True
+        return "break"
+
+    def finish_move(self, event):
+        if getattr(self, "drag_offset", None) is not None:
+            self.move_panel(event)
+            self.drag_offset = None
+            event.widget.grab_release()
+            return "break"
+
+
+class GlassOverlay(FloatingPanel):
     def __init__(self, root, source, width, height, on_close=None):
         old = getattr(root, "glass_popup", None)
         if old:
@@ -67,9 +122,12 @@ class GlassOverlay(tk.Canvas):
         self._underlay=None
         self.width = min(width, max(200, root.winfo_width()-16))
         self.height = min(height, max(160, root.winfo_height()-16))
-        self.x = min(max(8, source.winfo_rootx()-root.winfo_rootx()), root.winfo_width()-self.width-8)
-        below = source.winfo_rooty()-root.winfo_rooty()+source.winfo_height()+6
-        self.y = below if below+self.height < root.winfo_height()-8 else max(8, below-source.winfo_height()-self.height-12)
+        left = source.winfo_rootx()-root.winfo_rootx()
+        right = left+source.winfo_width()
+        center_y = source.winfo_rooty()-root.winfo_rooty()+source.winfo_height()/2
+        self.x, self.y = beside_point((root.winfo_width(), root.winfo_height()),
+                                      (self.width, self.height), ((left+right)/2, center_y),
+                                      (left-6, right+6), overlap=0)
         self.configure(width=self.width, height=self.height)
         self.item = self.create_image(0, 0, anchor="nw")
         self.place(x=self.x, y=self.y, width=self.width, height=self.height)
@@ -78,6 +136,32 @@ class GlassOverlay(tk.Canvas):
         self.outside_binding = root.bind("<Button-1>", self.outside, add="+")
         self.escape_binding = root.bind("<Escape>", lambda _: self.close(), add="+")
         self.bind("<MouseWheel>", lambda _: "break")
+        self.grip = tk.Label(self, text="⠿", bg=BG, fg=MUTED, padx=5)
+        self.grip.place(relx=1, x=-36, y=4, anchor="ne")
+        self.enable_drag(self.grip)
+
+    def bind_panel_input(self, motion=None, release=None, header=34):
+        def press(event):
+            back = getattr(self, "stack", ()) and event.x < 35
+            if event.y < header and event.x < self.width-36 and not back:
+                return self.start_move(event)
+            return self.click(event)
+
+        def drag(event):
+            if getattr(self, "drag_offset", None) is not None:
+                return self.move_panel(event)
+            if motion:
+                return motion(event)
+
+        def finish(event):
+            if getattr(self, "drag_offset", None) is not None:
+                return self.finish_move(event)
+            if release:
+                return release(event)
+
+        self.bind("<Button-1>", press)
+        self.bind("<B1-Motion>", drag)
+        self.bind("<ButtonRelease-1>", finish)
 
     def outside(self, event):
         widget = event.widget
@@ -123,8 +207,9 @@ class SelectMenu(GlassOverlay):
     def __init__(self, control):
         self.control = control
         self.hover = max(0, control.current())
-        super().__init__(control.winfo_toplevel(), control.canvas, max(180, control.winfo_width()), 12+34*len(control.values))
-        self.bind("<Button-1>", self.click)
+        super().__init__(control.winfo_toplevel(), control.canvas, max(180, control.winfo_width()), 32+34*len(control.values))
+        self.grip.place_configure(x=-4, y=1)
+        self.bind_panel_input(header=24)
         self.bind("<Motion>", self.move)
         self.bind("<Up>", lambda _: self.navigate(-1))
         self.bind("<Down>", lambda _: self.navigate(1))
@@ -134,7 +219,7 @@ class SelectMenu(GlassOverlay):
 
     def paint(self, draw):
         for index, value in enumerate(self.control.values):
-            top = 6+index*34
+            top = 26+index*34
             if index == self.hover:
                 draw.rounded_rectangle((6, top, self.width-6, top+32), radius=6, fill="#253145")
             draw.text((16, top+16), value, fill=TEXT if index==self.hover else MUTED, font=font(13), anchor="lm")
@@ -146,13 +231,13 @@ class SelectMenu(GlassOverlay):
         self.render()
 
     def move(self, event):
-        index = min(max(0, (event.y-6)//34), len(self.control.values)-1)
+        index = min(max(0, (event.y-26)//34), len(self.control.values)-1)
         if index != self.hover:
             self.hover = index
             self.render()
 
     def click(self, event):
-        index = (event.y-6)//34
+        index = (event.y-26)//34
         if 0 <= index < len(self.control.values):
             self.choose(index)
 
@@ -236,9 +321,7 @@ class QuickMenu(GlassOverlay):
         self.hex_trace = self.hex_value.trace_add("write", self.preview_hex)
         self.hex_entry.bind("<Return>", lambda _: self.apply_hex())
         self.hex_entry.bind("<FocusOut>", lambda _: self.apply_hex())
-        self.bind("<Button-1>", self.click)
-        self.bind("<B1-Motion>", self.motion)
-        self.bind("<ButtonRelease-1>", self.release)
+        self.bind_panel_input(self.motion, self.release)
         self.render()
 
     def preview_hex(self, *_):
@@ -291,10 +374,10 @@ class QuickMenu(GlassOverlay):
         x = 16+hue*(self.width-32)
         draw.rounded_rectangle((x-3, 86, x+3, 106), radius=2, fill=TEXT, outline=BG)
         draw.text((16, 126), "Line and shading", fill=TEXT, font=font(12), anchor="lm")
-        cell = (self.width-32)/3
+        cell = (self.width-32)/4
         self.style_tiles = {}
-        for index, kind in enumerate(LINE_STYLES):
-            left, top = int(16+(index%3)*cell), 143+(index//3)*59
+        for index, kind in enumerate(GPU_STYLES):
+            left, top = int(16+(index%4)*cell), 143+(index//4)*59
             right, bottom = int(left+cell-6), top+51
             self.style_tiles[kind] = (left, top, right, bottom)
             chosen = self.chart.line_styles.get(self.uuid, "Line") == kind
@@ -304,11 +387,14 @@ class QuickMenu(GlassOverlay):
             preview = Image.new("RGB", (right-left-12, 28), background)
             w = preview.width-1
             points = [(0,22),(w*.25,13),(w*.48,21),(w*.72,4),(w,17)]
-            if kind in ("Filled", "Gradient", "Hatched"):
+            if kind in ("Filled", "Gradient", "Hatched", "Crosshatch"):
                 shade_area(preview, points, color, 27, kind)
             painter = ImageDraw.Draw(preview)
             if kind == "Dashed":
                 dashed_series(painter, points, color, 2)
+            elif kind == "Shared load":
+                for index, (a,b) in enumerate(zip(points,points[1:])):
+                    painter.line((a,b), fill=shared_load_color(index/3), width=2)
             else:
                 painter.line(points, fill=color, width=2)
             self.surface.paste(preview, (left+6,top+4))
@@ -380,7 +466,7 @@ class ExportMenu(GlassOverlay):
         self.png_y = self.format_y+46
         self.saved_enabled=getattr(controller,'store',None) is not None
         super().__init__(source.winfo_toplevel(), source, 380, self.png_y+(114 if self.saved_enabled else 74))
-        self.bind("<Button-1>", self.click)
+        self.bind_panel_input()
         self.render()
 
     def paint(self, draw):
@@ -446,7 +532,7 @@ class ExportMenu(GlassOverlay):
         if self.saved_tile and inside(self.saved_tile):
             try:
                 self.controller.export_stored(self.uuid)
-                self.status='Exporting saved readings; see the status bar.'
+                self.status='Exporting saved readings. See Monitor controls.'
             except (OSError,ValueError,RuntimeError) as error:
                 self.status=str(error)[:52]
             self.render()
@@ -471,7 +557,7 @@ class ExportMenu(GlassOverlay):
                 return
         if inside(self.png_tile):
             self.controller.save_images(self.charts)
-            self.status = "PNG saved in captures/" if self.controller.notice[1].startswith("Saved") else "Could not save PNG; see the status bar."
+            self.status = "PNG saved in captures/" if self.controller.notice[1].startswith("Saved") else "Could not save PNG. See Monitor controls."
             self.render()
 
 

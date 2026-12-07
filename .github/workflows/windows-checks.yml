@@ -35,7 +35,7 @@ jobs:
         if: matrix.python == '3.14'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: GPU-Live-Graphs-source
+          name: New-gpu-monitor-4way4the4play-source
           path: dist/*
           if-no-files-found: error
   release-preview:
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
-          name: GPU-Live-Graphs-Windows-x64
+          name: New-gpu-monitor-4way4the4play-Windows-x64
           path: packages
       - name: Publish a new versioned preview without replacing existing assets
         env:
@@ -63,7 +63,7 @@ jobs:
           fi
           gh release create "$tag" packages/*-Windows-x64.zip packages/*-Setup.exe packages/SHA256SUMS-Windows.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "GPU Live Graphs $version preview" --notes-file "docs/RELEASE-$version.md"
+            --title "New-gpu-monitor-4way4the4play $version preview" --notes-file "docs/RELEASE-$version.md"
   windows-package:
     needs: test
     runs-on: windows-latest
@@ -82,7 +82,7 @@ jobs:
       - name: Upload Windows packages and verification reports
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: GPU-Live-Graphs-Windows-x64
+          name: New-gpu-monitor-4way4the4play-Windows-x64
           path: |
             dist/*-Windows-x64.zip
             dist/*-Setup.exe

@@ -119,7 +119,7 @@ def render_system_graph(mode,width,height,history,selected,colors,styles,right,s
             elif style=="Dashed":
                 dashed_series(draw,segment,color,2)
             else:
-                if style in ("Filled","Gradient","Hatched"):
+                if style in ("Filled","Gradient","Hatched","Crosshatch"):
                     shade_area(image,segment,color,bottom,style)
                 draw.line(segment,fill=color,width=2)
             segment.clear()

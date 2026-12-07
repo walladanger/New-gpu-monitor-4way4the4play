@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 from system_data import SystemSnapshot
 from resource_analytics import (occupancy_bins, intensity_color, render_occupancy,
-                                render_gauge, metric_value, available_metrics, GaugeSpec)
+                                render_gauge, metric_value, available_metrics, GaugeSpec,
+                                HEATMAP_WINDOWS)
 
 
 def sample(stamp, **values):
@@ -28,14 +29,18 @@ class ResourceAnalyticsTests(unittest.TestCase):
                 return original(*args,**kwargs)
             return draw
         try:
+            app.show_resources()
             now=time.monotonic()
             app.accept_system(sample(now,**{'cpu:total':35,'cpu:clock':4.2,
                                            'ram:used_pct':40,'disk:total:read':12}))
             app.resource_heatmap.set_expanded(True)
-            app.update();app.layout_graphs();app.update()
-            # Invalidate cached dials so this drives the actual drawing path.
+            app.update();app.layout_resources();app.update()
+            # Change their render keys so already completed startup frames
+            # cannot satisfy this request without starting a worker draw.
             for gauge in app.resource_overview.gauges:
-                gauge._last_frame_key=None
+                gauge.spec.style='Pie'
+            heatmap = app.resource_heatmap
+            heatmap.set_window(next(name for name in HEATMAP_WINDOWS if name != heatmap.range_name))
             with patch('resource_overview.render_gauge',side_effect=checked_draw(resource_overview.render_gauge,'dial')), \
                  patch('resource_overview.render_occupancy',side_effect=checked_draw(resource_overview.render_occupancy,'heatmap')):
                 app.redraw()
@@ -89,7 +94,7 @@ class ResourceAnalyticsTests(unittest.TestCase):
         self.assertEqual(heat.size,(620,280))
         self.assertEqual(metric_value("cpu:clock",h[-1]),(4.25,"GHz"))
 
-    def test_live_overview_stays_below_gpu_graphs_and_collapses_to_numbers(self):
+    def test_sidebar_resources_page_keeps_gauges_separate_and_collapses_to_numbers(self):
         from dashboard import Dashboard
         app=Dashboard(collect=False)
         try:
@@ -99,7 +104,11 @@ class ResourceAnalyticsTests(unittest.TestCase):
             app.update()
             self.assertEqual(len(app.charts),4)
             self.assertEqual(len(app.resource_overview.gauges),4)
-            self.assertIs(app.resource_overview.master,app.grid_frame)
+            self.assertFalse(app.resources_page.winfo_ismapped())
+            app.sidebar.buttons["resources"].invoke()
+            app.update()
+            self.assertTrue(app.resources_page.winfo_ismapped())
+            self.assertFalse(app.live_page.winfo_ismapped())
             self.assertTrue(app.resource_overview.gauges[0].numeric.winfo_exists())
             app.resource_overview.set_collapsed(True)
             app.update()
@@ -113,8 +122,33 @@ class ResourceAnalyticsTests(unittest.TestCase):
             app.resource_heatmap.set_expanded(True)
             app.update()
             self.assertTrue(app.resource_heatmap.expanded)
+            detached=app.open_window(app.charts[0])
+            try:
+                labels=[w.cget("text") for child in detached.winfo_children()
+                        for w in child.winfo_children() if hasattr(w,"cget") and w.winfo_class()=="Label"]
+                self.assertIn("New-gpu-monitor-4way4the4play",labels)
+            finally:
+                detached.close()
         finally:
             app.close()
+
+    def test_self_test_cli_succeeds_with_resources_page(self):
+        import json, os, subprocess, sys, tempfile
+        from pathlib import Path
+        root=Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            env=os.environ.copy()
+            env["GPU_LIVE_GRAPHS_DATA_DIR"]=str(Path(tmp)/"data")
+            env["GPU_LIVE_GRAPHS_LOG_DIR"]=str(Path(tmp)/"logs")
+            report=Path(tmp)/"self-test-report.json"
+            proc=subprocess.run(
+                [sys.executable,"-B",str(root/"gpu_live_graphs.py"),"--self-test",str(report)],
+                cwd=str(root),env=env,capture_output=True,text=True,timeout=60,
+            )
+            self.assertEqual(proc.returncode,0,proc.stderr or proc.stdout)
+            payload=json.loads(report.read_text(encoding="utf-8"))
+            self.assertTrue(payload["success"],payload.get("error"))
+            self.assertGreaterEqual(len(payload["checks"]),8)
 
 
 if __name__=="__main__":

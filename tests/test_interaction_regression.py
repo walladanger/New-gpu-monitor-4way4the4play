@@ -83,6 +83,6 @@ class InteractionRegressionTests(unittest.TestCase):
                 self.assertLess(time.monotonic()-before,.12)
                 self.assertTrue(chart.pins.pins)
                 app.wait_for_renders()
-                self.assertTrue(chart.scene.rows)
+                self.assertTrue(chart.sample_panel.details.rows)
         finally:
             app.close()

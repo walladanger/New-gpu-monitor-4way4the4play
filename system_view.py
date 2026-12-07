@@ -8,7 +8,7 @@ import tkinter as tk
 from graph_scene import BG, PANEL, TEXT, MUTED, GRID, COLORS
 from chart_view import LINE_STYLES
 from system_graph import MODE_UNITS, available_series, render_system_graph, series_label,sort_series
-from ui_resources import PhotoImage
+from ui_resources import PhotoImage,preview_canvas_resize
 from resource_menu import ResourceMenu,ColorMenu,option
 
 
@@ -98,7 +98,11 @@ class SystemPanel(tk.Frame):
         self.canvas._ambient_own_surface=True
         self.canvas.pack(fill="both",expand=True,padx=6,pady=(4,8))
         self.image_item=self.canvas.create_image(0,0,anchor="nw")
-        self.canvas.bind("<Configure>",lambda _:self.controller.schedule_redraw())
+        self.canvas.bind("<Configure>",self.canvas_resized)
+
+    def canvas_resized(self,event):
+        preview_canvas_resize(self.canvas,self.image_item,event.width,event.height)
+        self.controller.schedule_redraw()
 
     def set_selected(self,keys):
         self.selected={key for key in keys if key in self._sensor_keys or not self._sensor_keys}
@@ -242,9 +246,13 @@ class SystemPanel(tk.Frame):
         def apply(picture):
             if self._disposed or not self.winfo_exists():
                 return
+            if picture.size!=(self.canvas.winfo_width(),self.canvas.winfo_height()):
+                self.controller.schedule_redraw()
+                return False
             self.photo=PhotoImage(picture,master=self.canvas)
             self.canvas.backdrop_image=picture
             self.canvas.itemconfigure(self.image_item,image=self.photo)
+            self.canvas._resize_preview=None
         if self.controller.async_render:
             self.controller.queue_frame(self,key,presentation,args,dict(background=background),
                                         apply,draw=render_system_graph)

@@ -1,4 +1,4 @@
-# GPU Live Graphs 0.8.0
+# New-gpu-monitor-4way4the4play 0.8.0
 
 Current source builds also include an **Apps** tab for saved EXE launch profiles and UUID-based GPU selection. See [Apps setup, observations, and limits](GPU-APPS.md). The published 0.8.0 preview does not include this tab.
 
@@ -14,22 +14,22 @@ On another machine, install Pillow with `python -m pip install -r requirements.t
 
 ## Frameless appearance
 
-The main app and separate graph windows use a custom dark header with minimize, maximize/restore and close buttons. Drag the heading to move a window, double-click it to maximize/restore, and drag window edges/corners to resize. All eight resize grips have their own input handlers. The window keeps a taskbar entry, and maximizing fits the monitor work area. This version uses Tk-managed movement and resizing; it does not install a Python callback into the native Windows window procedure.
+The main app and detached graph windows use custom minimize, maximize/restore and close buttons. Drag the slim area beside them to move the window, or double-click it to maximize or restore. All eight window edges and corners resize. Maximizing fits the monitor work area.
 
 A very low-contrast horizontal gradient drifts across the app and its panels on an approximately two-minute cycle. Highlights are limited to four or five RGB levels above the existing background. The gradient shares a window-wide position, so its lighting stays aligned across the panels. It uses the existing redraw loop and respects Windows' client-area animation preference. Graph readings, pin coordinates and GPU color choices are independent of this animation.
 
 ## Four panels, responsive layout
 
-The original four measurements, colors, grids and live values remain. A wide window uses the 2 x 2 grid. Below approximately 1,060 pixels of graph-area width, all four stack vertically. The graph area scrolls so the panels remain readable rather than being squeezed down. The GPU labels and toolbar also wrap as needed.
+The four live GPU graphs fill the workspace. A wide workspace uses a 2 × 2 grid. Below approximately 980 pixels, the graphs stack vertically and scroll as needed. Expand the left sidebar to see its labels. Gauges and the time occupancy heatmap are under **Resources**. **System graphs**, **Replay**, and **GPU apps** each have their own sidebar entry.
 
-## GPU names are buttons
+## GPU names and live readings
 
-Names show the actual card models. Identical cards are distinguished as **RTX 3090 #1** and **RTX 3090 #2**, with stable NVIDIA UUIDs identifying them internally. The third card is **RTX 4070**.
+Each graph label shows the card model, its PCIe address, the current link width and the latest reading. Two RTX 3090s can share the same width and still have distinct addresses. The driver GPU index appears when the PCIe address is unavailable. Stable NVIDIA UUIDs identify cards internally.
 
-- Click a GPU name above a graph to brighten/thicken that card's line, dim the others, and open its frosted quick menu.
+- Each GPU label matches the color of its trace. Click the label to highlight the trace and open its quick menu.
 - **Global GPU settings** is checked by default: color, line style, transparency, and focus affect that GPU in all main and detached data windows. Uncheck it for edits confined to the clicked window. Rechecking restores the shared appearance.
 - Click the same name again to restore all lines; its options still open.
-- Click a name in the top legend to focus that GPU across all four main panels.
+- Click a name in **Monitor controls** to focus that GPU across all four main panels. The same page contains the global GPU checkbox, GPU filter, history range and status.
 - Use the GPU dropdown to show just one card instead of emphasizing it.
 
 ## Lock on to actual data
@@ -42,7 +42,7 @@ Pin several points in one graph to compare them. Each has its own letter and rec
 
 Right-click a marker or its inspector row to remove that individual pin. Pins otherwise remain attached to their samples until they scroll outside that window's selected history range. Pausing freezes the timeline and pins. A hidden card's pins return when you select All GPUs, provided their timestamps are still in range.
 
-Drag the inspector header to move it out of the way. Use the mouse wheel inside it to scroll through pins and comparisons. Over the graph, the wheel zooms; Shift+wheel scrolls the main page.
+The inspector opens beside the graph when space allows. Drag its heading across the dashboard to reposition it. Roll the wheel inside it to scroll through samples and comparisons. Over a GPU graph, the wheel zooms and Shift+wheel scrolls the page. On the System tab the wheel scrolls directly over the CPU, RAM and storage graphs. Hold the middle button and drag vertically to scroll either page.
 
 The inspector is semi-transparent with a Gaussian blur of the actual live graph pixels underneath. It is rendered from the application's own chart scene; no desktop capture or access to other windows is involved.
 
@@ -54,14 +54,14 @@ Each main panel has a small **square-and-arrow icon** in its top-right corner. T
 
 The Show and History selectors are custom dark, rounded controls. Their choice lists and GPU quick menus use the same dark translucent styling and background blur as the pin inspector. Choice lists and menus use a 50% black tint over the blurred application content. Click elsewhere or press Escape to dismiss a menu.
 
-A GPU name inside a panel opens settings for that GPU. The menu says whether the scope is all data windows or this window only:
+A GPU label opens settings for that card. The menu shows where changes apply.
 
 - Type or paste a color into the hex field. It accepts #RRGGBB or #RGB, with the leading # optional. Valid complete codes preview immediately; Enter confirms the normalized code. Invalid or partial input leaves the last valid graph color intact.
 - Drag the color slider to change its hue; the hex field stays synchronized.
 - Drag **Transparency** from opaque (0%) to invisible (100%). This fades the line and shading, leaving the grid and axis labels intact. An invisible trace has no clickable line target; its name remains available to restore visibility.
-- Choose Line, Filled, Gradient, Dashed or Hatched using the visual preview tiles. Gradient fades the fill toward the baseline; Hatched uses diagonal shading. These are presentation styles; pinning still selects actual samples.
+- Choose a style using its preview tile. Crosshatch adds intersecting diagonals. Shared load colors the trace from light blue through amber to red using the lower of this GPU's utilization and the busiest other GPU's utilization in the same sample. If either reading is missing, the trace uses its configured GPU color. The plotted height still shows the selected metric.
 
-Closing the menu leaves the chosen color/style and line emphasis in place. Clicking the same GPU name again restores equal line brightness.
+Drag a menu heading or its grip to move it. Closing the menu keeps the chosen appearance. Click the same GPU label again to toggle its highlight.
 
 ## Zoom and timeline navigation
 
@@ -77,7 +77,7 @@ Pins remain recorded while you zoom or pan, and return when their timestamps are
 
 ## CSV and PDF
 
-Open **Export** in the main toolbar, choose a data window and GPU, then select CSV or PDF. Separate graph windows have their own toolbar Export menu. Files are saved in the `exports` folder in `%LOCALAPPDATA%\GPU Live Graphs`; the main status bar reports the filename. CSV includes local and UTC timestamps, GPU identity, all four measurements, original MiB values and capacity/power limits. Unavailable readings are blank, and measured zero remains zero.
+Open **Export graphs** in the sidebar, choose a data window and GPU, then select CSV or PDF. Detached graphs have their own Export menu. Files are saved in the `exports` folder in `%LOCALAPPDATA%\GPU Live Graphs`. **Monitor controls** reports the saved filename. CSV includes local and UTC timestamps, GPU identity, all four measurements, original MiB values and capacity/power limits. Unavailable readings are blank, and measured zero remains zero.
 
 PDF contains a graph and summary followed by tables of every actual sample in that selected GPU's visible time range. It is a rendered visual report; use CSV for machine-readable values. Neither export invents intermediate samples or includes a different GPU's readings.
 
