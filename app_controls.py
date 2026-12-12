@@ -79,6 +79,60 @@ class ProfileStore:
                 os.unlink(temporary)
 
 
+def join_windows_arguments(arguments):
+    """Show saved arguments the way Popen will pass them to a Windows child."""
+    return subprocess.list2cmdline(arguments)
+
+
+def split_windows_arguments(text):
+    """Parse an argument string with the Windows C runtime's rules.
+
+    This is the inverse of ``join_windows_arguments`` (``subprocess.list2cmdline``):
+    spaces and tabs separate arguments outside quotes; ``2n`` backslashes before a
+    quote give ``n`` backslashes and toggle quoting; ``2n+1`` backslashes before a
+    quote give ``n`` backslashes and a literal quote; other backslashes are literal;
+    and ``""`` inside a quoted section is a literal quote. It never touches argv[0],
+    because the executable is stored separately.
+    """
+    arguments, current, quoted, started = [], [], False, False
+    index, length = 0, len(text)
+    while index < length:
+        char = text[index]
+        if char in " \t" and not quoted:
+            if started:
+                arguments.append("".join(current))
+                current, started = [], False
+            index += 1
+            continue
+        started = True
+        if char == "\\":
+            end = index
+            while end < length and text[end] == "\\":
+                end += 1
+            count = end - index
+            if end < length and text[end] == '"':
+                current.append("\\" * (count // 2))
+                if count % 2:
+                    current.append('"')
+                    end += 1
+            else:
+                current.append("\\" * count)
+            index = end
+        elif char == '"':
+            if quoted and text.startswith('""', index):
+                current.append('"')
+                index += 2
+            else:
+                quoted = not quoted
+                index += 1
+        else:
+            current.append(char)
+            index += 1
+    if started:
+        arguments.append("".join(current))
+    return arguments
+
+
 def new_profile(name, executable, arguments, directory, gpu_uuid, adapter="Generic EXE"):
     return AppProfile(uuid.uuid4().hex, name, str(Path(executable).resolve()), list(arguments),
                       str(Path(directory).resolve()), gpu_uuid, adapter)

@@ -4,15 +4,14 @@ from __future__ import annotations
 from datetime import datetime
 import os
 from pathlib import Path
-import shlex
 import sqlite3
-import subprocess
 import time
 import tkinter as tk
 from tkinter import filedialog, ttk
 import uuid
 
-from app_controls import ADAPTERS, ActivityStore, AppProfile, LaunchManager, ProfileStore
+from app_controls import (ADAPTERS, ActivityStore, AppProfile, LaunchManager, ProfileStore,
+                          join_windows_arguments, split_windows_arguments)
 from graph_scene import BG, PANEL, TEXT, MUTED
 from gpu_data import gpu_labels
 
@@ -35,6 +34,10 @@ class AppsTab(tk.Frame):
         self.launcher = LaunchManager()
         self.profiles = []
         self.selected_id = None
+        # The editor owns these until Save or a profile switch; telemetry refreshes
+        # only redraw them. editor_gpu is a UUID, so a relabelled card still matches.
+        self.editor_gpu = None
+        self.shown_arguments = None
         self.last_recorded = None
         self.gpu_values = {}
         if self.profile_store:
@@ -79,6 +82,7 @@ class AppsTab(tk.Frame):
         tk.Label(form, text="Physical GPU · UUID → in-process cuda:0", bg=BG, fg=TEXT).pack(anchor="w")
         self.gpu = ttk.Combobox(form, state="readonly")
         self.gpu.pack(fill="x", pady=(2, 8))
+        self.gpu.bind("<<ComboboxSelected>>", self._choose_gpu)
         actions = tk.Frame(form, bg=BG)
         actions.pack(anchor="w")
         self.save_button = tk.Button(actions, text="Save profile", command=self.save, bg=PANEL, fg=TEXT)
@@ -116,6 +120,8 @@ class AppsTab(tk.Frame):
             self._select()
         else:
             self.selected_id = None
+            self.editor_gpu = None
+            self.shown_arguments = None
             self.status.configure(text=self.load_error or "No profiles yet. Add an app to choose its GPU for next launch.")
             self.launch_button.configure(state="disabled")
             self._draw_timeline()
@@ -132,8 +138,10 @@ class AppsTab(tk.Frame):
         self._put(self.name, profile.name)
         self._put(self.executable, profile.executable)
         self._put(self.directory, profile.directory)
-        self._put(self.arguments, subprocess_arguments(profile.arguments))
+        self.shown_arguments = (join_windows_arguments(profile.arguments), list(profile.arguments))
+        self._put(self.arguments, self.shown_arguments[0])
         self.adapter.set(profile.adapter)
+        self.editor_gpu = profile.gpu_uuid
         self.refresh()
 
     def add(self):
@@ -142,6 +150,8 @@ class AppsTab(tk.Frame):
         for entry in (self.name, self.executable, self.directory, self.arguments):
             self._put(entry, "")
         self.adapter.set(ADAPTERS[0])
+        self.editor_gpu = None
+        self.shown_arguments = None
         self.gpu.set("")
         self.status.configure(text="Choose an EXE and a physical GPU, then save the profile.")
         self.launch_button.configure(state="disabled")
@@ -157,20 +167,30 @@ class AppsTab(tk.Frame):
             if not self.name.get():
                 self._put(self.name, Path(path).stem)
 
+    def _choose_gpu(self, _event=None):
+        self.editor_gpu = self.gpu_values.get(self.gpu.get())
+        self.refresh()
+
+    def _gpu_text(self, uid):
+        if not uid:
+            return ""
+        return next((text for text, value in self.gpu_values.items() if value == uid),
+                    f"Not detected · {uid}")
+
     def _args(self):
-        text = self.arguments.get().strip()
-        if not text:
-            return []
-        # shlex with Windows mode keeps quoted groups; remove their enclosing quotes.
-        return [part[1:-1] if len(part) >= 2 and part[0] == part[-1] == '"' else part
-                for part in shlex.split(text, posix=False)]
+        text = self.arguments.get()
+        if self.shown_arguments and text == self.shown_arguments[0]:
+            # Untouched field: keep the saved list exactly rather than reparsing it.
+            return list(self.shown_arguments[1])
+        return split_windows_arguments(text)
 
     def save(self):
         if not self.profile_store:
             self.status.configure(text="Profile storage unavailable.")
             return
         try:
-            selected = self.gpu_values.get(self.gpu.get())
+            # What the combobox shows wins; the tracked UUID covers a card that is not detected.
+            selected = self.gpu_values.get(self.gpu.get(), self.editor_gpu)
             profile = AppProfile(self.selected_id or uuid.uuid4().hex,
                                  self.name.get().strip(), str(Path(self.executable.get()).resolve()),
                                  self._args(), str(Path(self.directory.get()).resolve()),
@@ -219,14 +239,20 @@ class AppsTab(tk.Frame):
         labels = gpu_labels(devices)
         self.gpu_values = {f"GPU {devices[uid].index} · {labels[uid]} · {uid}": uid for uid in devices}
         self.gpu.configure(values=list(self.gpu_values))
+        # Redraw the editor's own choice; never reload it from the saved profile here.
+        self.gpu.set(self._gpu_text(self.editor_gpu))
         profile = self._profile()
         if not profile:
             return
-        self.gpu.set(next((text for text, uid in self.gpu_values.items() if uid == profile.gpu_uuid), ""))
+        unsaved_gpu = self.editor_gpu != profile.gpu_uuid
         error = profile.launch_error(self.dashboard.available)
         state, process = self.launcher.state(profile)
-        self.launch_button.configure(state="disabled" if error or state in ("Launched here", "Already running elsewhere") else "normal")
-        if error:
+        self.launch_button.configure(state="disabled" if unsaved_gpu or error or state in ("Launched here", "Already running elsewhere") else "normal")
+        if unsaved_gpu:
+            chosen = self._gpu_text(self.editor_gpu) or "no GPU"
+            self.status.configure(text=f"Unsaved GPU change → {chosen}. Save profile to launch on it; "
+                                       f"the saved profile still targets {profile.gpu_uuid}.")
+        elif error:
             self.status.configure(text=error)
         elif state == "Already running elsewhere":
             self.status.configure(text="Already running elsewhere · selection applies after a managed restart. No process was stopped.")
@@ -277,4 +303,4 @@ class AppsTab(tk.Frame):
 
 
 def subprocess_arguments(arguments):
-    return subprocess.list2cmdline(arguments)
+    return join_windows_arguments(arguments)
