@@ -1,6 +1,6 @@
 <div align="center">
 
-![GPU Live Graphs — see the workload, inspect the moment](docs/images/banner.svg)
+![New-gpu-monitor-4way4the4play — see the workload, inspect the moment](docs/images/banner.svg)
 
 **Four live graphs. Every NVIDIA card. The details behind each spike.**
 
@@ -10,13 +10,13 @@
 ![Telemetry](https://img.shields.io/badge/Telemetry-NVIDIA%20nvidia--smi-9CE583?style=flat-square)
 [![Windows checks](https://github.com/walladanger/New-gpu-monitor-4way4the4play/actions/workflows/windows-checks.yml/badge.svg)](https://github.com/walladanger/New-gpu-monitor-4way4the4play/actions/workflows/windows-checks.yml)
 
-[Get started](#get-started) · [Feature tour](#feature-tour) · [User guide](docs/USER-GUIDE.md) · [Roadmap](ROADMAP.md)
+[Get started](#get-started) · [Feature tour](#feature-tour) · [Apps and GPU launch](docs/GPU-APPS.md) · [User guide](docs/USER-GUIDE.md) · [Roadmap](ROADMAP.md)
 
 </div>
 
-GPU Live Graphs is a focused Windows desktop monitor for **GPU utilization, VRAM, core temperature, and board power**. Compare cards at a glance, zoom into a workload, and pin recorded samples to see how the measurements changed together.
+New-gpu-monitor-4way4the4play is a focused Windows desktop monitor for **GPU utilization, VRAM, core temperature, and board power**. Compare cards at a glance, zoom into a workload, and pin recorded samples to see how the measurements changed together.
 
-Built in **Python**, with **Tkinter** desktop windows and **Pillow** graph rendering. Monitoring is read-only; the app does not change clocks, fans, or power limits.
+Built in **Python**, with **Tkinter** desktop windows and **Pillow** graph rendering. Live monitoring is read-only; the Apps tab can launch saved programs. The app does not change clocks, fans, or power limits.
 
 ![Four-panel dashboard with three named GPUs and clearly labeled demo data](docs/images/01-dashboard.png)
 
@@ -27,6 +27,10 @@ Built in **Python**, with **Tkinter** desktop windows and **Pillow** graph rende
 The dedicated **Replay** tab was added in [PR #2](https://github.com/walladanger/New-gpu-monitor-4way4the4play/pull/2). It loads the last retained completed SQLite session (or explicitly snapshots the current session) and replays actual NVIDIA samples at their original intervals, with scrubbing, 0.25×–4× speed, and an exact stop at the last recorded sample. The Live dashboard keeps collecting independently. See [Replay data-fidelity notes](docs/REPLAY.md).
 
 **Included in the 0.8.0 preview**. The earlier 0.6.0 installer remains Live-only.
+
+## Apps tab · current source build
+
+Save local EXE launch profiles with a physical NVIDIA GPU UUID, then launch with that UUID in `CUDA_VISIBLE_DEVICES`. The tab shows managed, external, exited, and failed launch states plus known/unknown minutes of 24-hour process and device observations. It labels GPU usage as device-wide and treats per-app usage and token/image counts as unavailable. A running app is not moved to another card. This work is in source; the published 0.8.0 preview predates it. See [setup and limits](docs/GPU-APPS.md).
 
 ## At a glance
 
@@ -43,6 +47,8 @@ The dedicated **Replay** tab was added in [PR #2](https://github.com/walladanger
 ### Windows installer or portable app
 
 Download the **[0.8.0 preview](https://github.com/walladanger/New-gpu-monitor-4way4the4play/releases/tag/v0.8.0)**. Run `GPU-Live-Graphs-0.8.0-Setup.exe`, or extract the entire Windows-x64 ZIP and launch `GPU-Live-Graphs.exe`. **Python does not need to be installed.** The NVIDIA driver is still required. Builds are currently unsigned.
+
+That published preview uses the former app name. New builds from this source use `New-gpu-monitor-4way4the4play-0.8.0-Setup.exe` and `New-gpu-monitor-4way4the4play.exe`.
 
 The installer creates a Start menu shortcut, offers a desktop shortcut, and supports Windows Installed Apps removal. It installs for the current user. [Installation and verification details](INSTALL.md).
 
@@ -74,7 +80,7 @@ For console diagnostics, run `python gpu_live_graphs.py`. Close older running bu
 
 Select one GPU or show all of them. Choose **30 seconds; 1, 2, 5, 10, 15, 30, or 45 minutes; or 1 hour** of history. One shared sampler supplies the main dashboard and all detached windows.
 
-Names come from the driver. Identical cards receive labels such as **RTX 3090 #1** and **RTX 3090 #2**; UUIDs identify cards internally. The app is not hard-coded to three GPUs.
+Graph labels show the GPU model, PCIe address and current link width, for example **RTX 3090 · 01:00.0 ×8**. The address distinguishes matching GPUs. When PCIe details are unavailable, the driver index identifies the card. UUIDs identify cards internally.
 
 ### 02 · Click a name. Follow that GPU.
 
@@ -87,7 +93,7 @@ Click a GPU name **inside a panel** to add or remove it from the highlighted set
 - **Transparency slider:** fade that GPU's line and shading from opaque to invisible, keeping grid labels readable.
 - **Five visual styles:** Line, Filled, Gradient, Dashed, and Hatched.
 
-Click a highlighted name again to remove that GPU from the highlighted set, or remove all highlights to restore equal emphasis. The top legend supports the same additive selection across the four main panels. GPU colors and multi-selection are saved with preferences. Exports stay in the toolbar, keeping this menu focused on appearance.
+Click a highlighted name again to remove that GPU from the highlighted set, or remove all highlights to restore equal emphasis. **Monitor controls** in the sidebar contains the GPU and history filters and a legend for focusing a GPU across all four main panels. GPU colors and multi-selection are saved with preferences.
 
 ### 03 · Pin the moment. Compare the details.
 
@@ -120,7 +126,7 @@ Choose **Line ▾ → Time-at-load heatmap** in any graph to see how long each G
 <img src="docs/images/06-vertical-lower-panels.png" alt="The same narrow dashboard scrolled down to temperature and board power" width="46%" />
 </p>
 
-The wide layout is a **2 × 2 grid**. Below approximately 1,060 pixels of graph-area width, all four panels become a **single vertical stack**. A page scrollbar appears when needed; the other panels remain available below the fold.
+The four graphs fill the **Live graphs** workspace. Below approximately 980 pixels of available workspace width they stack vertically. Use the left sidebar to switch to Replay, Resources, System graphs or GPU apps. Expand it to see labels, or collapse it to icons.
 
 Drag edges or corners to resize. Use the custom maximize button or double-click the heading to maximize/restore. Drag the heading to move the window. A subtle horizontal gradient drifts slowly through the app and respects Windows' client-area animation preference.
 
@@ -134,7 +140,7 @@ The new window initially copies the view and pins, then keeps independent GPU se
 
 | Export | Where | Result |
 | --- | --- | --- |
-| CSV | Toolbar → Export → panel and GPU | Recorded rows in the visible range, timestamps, identity, and all four metrics |
+| CSV | Sidebar → Export graphs → panel and GPU | Recorded rows in the visible range, timestamps, identity, and all four metrics |
 | PDF | Same Export menu | Graph, summary, and sample tables |
 | PNG | Export → Save all graphs as PNG | Four graphs with visible values and pin details, ready for annotations |
 

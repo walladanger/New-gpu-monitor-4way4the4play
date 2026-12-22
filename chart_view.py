@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 import re
 
-LINE_STYLES = ("Line", "Filled", "Gradient", "Dashed", "Hatched")
+LINE_STYLES = ("Line", "Filled", "Gradient", "Dashed", "Hatched", "Crosshatch")
+GPU_STYLES = (*LINE_STYLES, "Shared load")
 
 
 def normalize_color(value):

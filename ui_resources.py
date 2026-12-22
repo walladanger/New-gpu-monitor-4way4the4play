@@ -6,8 +6,9 @@ Queue only the Tcl handle and name, never a widget or callback, for UI disposal.
 """
 import queue
 import threading
+import time
 import tkinter as tk
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 _pending=queue.SimpleQueue()
 
@@ -63,6 +64,30 @@ class PhotoImage(ImageTk.PhotoImage):
         if name:
             photo.name=None
             _dispose(self._owner,'image',photo.tk,name)
+
+
+def preview_canvas_resize(canvas, image_item, width, height):
+    """Keep the last complete frame covering a canvas until its new frame arrives."""
+    source = getattr(canvas, 'backdrop_image', None)
+    if source is None or width < 1 or height < 1:
+        return
+    if source.size == (width, height):
+        if getattr(canvas, '_resize_preview', None) is not None:
+            canvas.itemconfigure(image_item, image=canvas._resize_source_photo)
+            canvas._resize_preview = None
+        return
+    now = time.monotonic()
+    interval = 1/60 if width * height <= 1_000_000 else 1/30
+    if now - getattr(canvas, '_preview_at', 0) < interval:
+        return
+    canvas._preview_at = now
+    # Preserve the one-pixel traces as closely as possible during a drag.
+    # A rendered frame replaces this copy at the final dimensions.
+    if getattr(canvas, '_resize_preview', None) is None:
+        canvas._resize_source_photo = canvas.itemcget(image_item, 'image')
+    picture = source.resize((width, height), Image.Resampling.NEAREST)
+    canvas._resize_preview = PhotoImage(picture, master=canvas)
+    canvas.itemconfigure(image_item, image=canvas._resize_preview)
 
 
 class _Variable:

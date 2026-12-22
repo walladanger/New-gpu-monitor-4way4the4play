@@ -10,7 +10,8 @@ from collections import deque
 
 from PIL import Image
 
-BG, PANEL = "#10151d", "#181f2a"
+from graph_scene import BG, PANEL
+
 PERIOD = 120.0
 HIGHLIGHT = (4, 4, 5)
 
@@ -51,9 +52,18 @@ class AmbientTheme:
         self._paint_job=None
         self._pending=deque()
         self._closed=False
+        self._root_size=None
         self.background = self.new_canvas(root)
         self.background.place(x=0,y=0,relwidth=1,relheight=1)
         root.tk.call("lower",self.background._w)
+        self._configure_binding=root.bind("<Configure>",self.on_root_configure,add="+")
+
+    def on_root_configure(self,event):
+        if event.widget is self.root:
+            size = event.width, event.height
+            if size != self._root_size:
+                self._root_size = size
+                self.schedule_paint()
 
     def new_canvas(self, parent):
         canvas = tk.Canvas(parent,bg=BG,highlightthickness=0,borderwidth=0)
@@ -97,15 +107,19 @@ class AmbientTheme:
 
     def schedule_paint(self):
         """Spread decorative Tk uploads across events instead of blocking input."""
-        if self._closed or self._paint_job is not None or not self.root.winfo_viewable():
+        if (self._closed or self._paint_job is not None or not self.root.winfo_viewable()
+                or self.root.chrome.is_resizing):
             return
         self.phase=round((time.monotonic()/PERIOD)%1*512)/512 if self.animated else .15
-        self._pending=deque([self.background]+list(self.root.winfo_children()))
+        self._pending=deque(self.root.winfo_children())
         self._paint_job=self.root.after(1,self._paint_step)
 
     def _paint_step(self):
         self._paint_job=None
         if self._closed:
+            return
+        if self.root.chrome.is_resizing:
+            self._pending.clear()
             return
         deadline=time.perf_counter()+.004
         while self._pending:
@@ -122,6 +136,7 @@ class AmbientTheme:
 
     def close(self):
         self._closed=True
+        self.root.unbind("<Configure>",self._configure_binding)
         self._pending.clear()
         if self._paint_job is not None:
             self.root.after_cancel(self._paint_job)
@@ -150,17 +165,7 @@ class AmbientTheme:
             color=self.color(base,widget)
             if widget.cget('background')!=color:
                 widget.configure(background=color)
-            if isinstance(widget,tk.Frame):
-                if not hasattr(widget,"_ambient_canvas"):
-                    canvas = self.new_canvas(widget)
-                    widget._ambient_canvas = canvas
-                    canvas.place(x=0,y=0,relwidth=1,relheight=1)
-                    widget.tk.call("lower",canvas._w)
-                    drag = getattr(widget,"_window_drag",None)
-                    if drag:
-                        drag.bind_drag(canvas)
-                self.paint_canvas(widget._ambient_canvas,widget.winfo_width(),widget.winfo_height(),base,widget)
-            elif isinstance(widget,tk.Canvas):
+            if isinstance(widget,tk.Canvas):
                 if not getattr(widget,"_ambient_own_surface",False) and not hasattr(widget,"draw"):
                     self.paint_canvas(widget,widget.winfo_width(),widget.winfo_height(),base,widget)
         if getattr(widget,"_ambient_redraw",False):

@@ -48,12 +48,11 @@ class RenderPipeline:
                 self.max_seconds = max(self.max_seconds, elapsed)
                 if elapsed > .25:
                     logging.getLogger('gpu_live_graphs').info('Slow graph render %.3fs', elapsed)
-                if request[1] == state['wanted'][1]:
-                    request[5](scene)
                 # Cache only frames that were actually rendered and presented
-                # successfully. A failed frame must be eligible for retry.
-                state['done'] = request[0]
-                succeeded = True
+                # successfully. An old canvas size must be eligible for retry.
+                if request[1] == state['wanted'][1] and request[5](scene) is not False:
+                    state['done'] = request[0]
+                    succeeded = True
             except Exception:
                 state['done'] = None
                 logging.getLogger('gpu_live_graphs').exception('Graph render failed')

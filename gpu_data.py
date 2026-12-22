@@ -7,13 +7,16 @@ import math
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 import threading
 import time
 from dataclasses import dataclass
 
-FIELDS = "index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit"
+SENSOR_FIELDS = "index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit"
+FIELDS = SENSOR_FIELDS + ",pci.bus_id,pcie.link.width.current"
+PCI_ADDRESS = re.compile(r"(?:(?P<domain>[0-9a-f]{4,8}):)?(?P<slot>[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])", re.IGNORECASE)
 METRICS = (("utilization", "GPU usage", "%"), ("memory", "VRAM used", "GiB"),
            ("temperature", "Temperature", "\u00b0C"), ("power", "Board power", "W"))
 
@@ -37,6 +40,8 @@ class Reading:
     temperature: float | None
     power: float | None
     power_limit: float | None
+    pci_bus: str | None = None
+    pcie_width: int | None = None
 
 
 @dataclass(frozen=True)
@@ -105,10 +110,13 @@ def panel_columns(width: int) -> int:
     return 1 if width < 1060 else 2
 
 
+def gpu_name(reading: Reading) -> str:
+    return reading.name.removeprefix("NVIDIA GeForce ").removeprefix("NVIDIA ")
+
+
 def gpu_labels(devices: dict[str, Reading]) -> dict[str, str]:
     """Readable names; ordinal suffixes distinguish otherwise identical cards."""
-    names = {uuid: reading.name.removeprefix("NVIDIA GeForce ").removeprefix("NVIDIA ")
-             for uuid, reading in devices.items()}
+    names = {uuid: gpu_name(reading) for uuid, reading in devices.items()}
     labels, counts = {}, {}
     for uuid, name in names.items():
         counts[name] = counts.get(name, 0) + 1
@@ -116,21 +124,37 @@ def gpu_labels(devices: dict[str, Reading]) -> dict[str, str]:
     return labels
 
 
+def gpu_location(reading: Reading) -> str:
+    """Use the PCI address for identity and the negotiated link width for lane count."""
+    address = PCI_ADDRESS.fullmatch(reading.pci_bus or "")
+    bus = address["slot"] if address and int(address["domain"] or "0", 16) == 0 else reading.pci_bus
+    location = bus if address else f"GPU {reading.index}"
+    if reading.pcie_width:
+        location += f" ×{reading.pcie_width}"
+    return f"{gpu_name(reading)} · {location}"
+
+
 def parse_readings(output: str) -> list[Reading]:
     readings = []
     for row in csv.reader(io.StringIO(output)):
         if not row or not any(part.strip() for part in row):
             continue
-        if len(row) != 9:
+        if len(row) not in (9, 11):
             raise ValueError("The NVIDIA driver returned an unexpected data format.")
         index, uuid, name = (part.strip() for part in row[:3])
         if not index.isdigit() or not uuid.startswith("GPU-"):
             raise ValueError("The NVIDIA driver returned an invalid GPU identity.")
-        utilization, used, total, temperature, power, limit = map(number, row[3:])
+        utilization, used, total, temperature, power, limit = map(number, row[3:9])
+        pci_bus, pcie_width = None, None
+        if len(row) == 11:
+            bus, width = (part.strip() for part in row[9:])
+            pci_bus = bus if PCI_ADDRESS.fullmatch(bus) else None
+            if width.isdecimal() and 0 < int(width) <= 32:
+                pcie_width = int(width)
         readings.append(Reading(index, uuid, name, utilization,
                                 None if used is None else used / 1024,
                                 None if total is None else total / 1024,
-                                temperature, power, limit))
+                                temperature, power, limit, pci_bus, pcie_width))
     if not readings:
         raise ValueError("No NVIDIA GPUs were reported by the driver.")
     return readings
@@ -148,14 +172,24 @@ def find_nvidia_smi() -> str:
     raise FileNotFoundError("nvidia-smi was not found. Install a current NVIDIA graphics driver.")
 
 
-def sample() -> list[Reading]:
-    result = subprocess.run(
-        [find_nvidia_smi(), f"--query-gpu={FIELDS}", "--format=csv,noheader,nounits"],
+def query_gpu(executable, fields):
+    return subprocess.run(
+        [executable, f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
         capture_output=True, text=True, timeout=5,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+
+
+def sample() -> list[Reading]:
+    executable = find_nvidia_smi()
+    result = query_gpu(executable, FIELDS)
+    message = (result.stderr or result.stdout).strip()
+    if (result.returncode and "not a valid field" in message.lower()
+            and ("pci.bus_id" in message or "pcie.link.width.current" in message)):
+        result = query_gpu(executable, SENSOR_FIELDS)
+        message = (result.stderr or result.stdout).strip()
     if result.returncode:
-        raise RuntimeError((result.stderr or result.stdout).strip()[:250] or "NVIDIA driver query failed.")
+        raise RuntimeError(message[:250] or "NVIDIA driver query failed.")
     return parse_readings(result.stdout)
 
 

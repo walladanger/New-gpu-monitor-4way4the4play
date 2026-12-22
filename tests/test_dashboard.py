@@ -12,6 +12,7 @@ from controls import DarkSelect, QuickMenu, SelectMenu, ExportMenu
 
 from dashboard import Dashboard
 from gpu_data import Reading, Snapshot
+from system_data import SystemSnapshot
 
 
 class DashboardTests(unittest.TestCase):
@@ -22,7 +23,8 @@ class DashboardTests(unittest.TestCase):
         self.now = time.monotonic()
         for index in range(60):
             readings = tuple(Reading(str(gpu), f"GPU-{gpu}", "NVIDIA GeForce RTX 3090" if gpu < 2 else "NVIDIA GeForce RTX 4070",
-                                     60+gpu*10, 12+gpu, 24 if gpu<2 else 12, 50+index/20, 90+index+gpu*30, 310)
+                                     60+gpu*10, 12+gpu, 24 if gpu<2 else 12, 50+index/20, 90+index+gpu*30, 310,
+                                     f"00000000:{1+gpu*2:02x}:00.0", 8 if gpu < 2 else 4)
                              for gpu in range(3))
             self.app.accept(Snapshot(self.now-60+index, time.time()-60+index, readings))
         self.pump()
@@ -38,22 +40,129 @@ class DashboardTests(unittest.TestCase):
         self.app.close()
         self.assertFalse(self.errors)
 
-    def test_resize_stacks_all_four_graphs_and_restores_grid(self):
+    def test_vertical_default_and_grid_preset_survive_window_resizing(self):
         self.app.geometry("1180x820")
         self.pump()
-        self.assertEqual(self.app.columns, 2)
-        self.app.geometry("1000x800")
-        self.pump()
         self.assertEqual(self.app.columns, 1)
-        self.assertGreater(self.app.charts[0].winfo_width(),self.app.viewport.winfo_width()-30)
+        self.assertTrue(all(chart.winfo_width() == self.app.viewport.winfo_width() for chart in self.app.charts))
+        self.app.set_screen_layout("grid")
+        self.pump()
+        self.assertEqual(self.app.columns, 2)
         self.app.geometry("500x800")
         self.pump()
         self.assertEqual(self.app.columns, 1)
-        self.assertEqual([int(chart.grid_info()["row"]) for chart in self.app.charts], [0,1,2,3])
+        tops = [chart.winfo_y() for chart in self.app.charts]
+        self.assertTrue(all(b >= a.winfo_y()+a.winfo_height() for a,b in zip(self.app.charts,tops[1:])))
         self.assertGreater(int(self.app.viewport.cget("scrollregion").split()[-1]), self.app.viewport.winfo_height())
         self.app.geometry("1180x820")
         self.pump()
         self.assertEqual(self.app.columns, 2)
+
+    def test_live_grid_fills_workspace_and_resizing_keeps_cards_adjacent(self):
+        app = self.app
+        app.set_screen_layout("grid")
+        app.geometry("1180x820")
+        self.pump()
+        top_left, top_right, _, bottom_right = app.charts
+        self.assertEqual((top_left.winfo_x(), top_left.winfo_y()), (0, 0))
+        self.assertEqual(str(app.page_scrollbar.winfo_manager()), "")
+        self.assertEqual(bottom_right.winfo_y()+bottom_right.winfo_height(), app.viewport.winfo_height())
+        width = top_left.winfo_width()
+        app.resize_chart(top_left, width+64, top_left.winfo_height()+24)
+        self.pump()
+        self.assertEqual(top_left.winfo_width(), width+64)
+        self.assertEqual(top_left.winfo_height(), top_right.winfo_height())
+        self.assertLess(top_left.winfo_width(), top_right.winfo_x())
+        self.assertEqual(top_right.winfo_x()+top_right.winfo_width(), app.viewport.winfo_width())
+
+    def test_gpu_sidebar_filters_the_charts_and_expands_the_selected_row(self):
+        app = self.app
+        app.sidebar.buttons["gpu:GPU-1"].invoke()
+        self.pump()
+        self.assertEqual(app.sidebar.selected, "gpu:GPU-1")
+        self.assertTrue(app.sidebar.gpu_details.winfo_ismapped())
+        self.assertIn("RTX 3090 #2", app.sidebar.labels["gpu:GPU-1"])
+        app.metric_buttons["memory"].invoke()
+        app.update()
+        chart = app.charts[1]
+        self.assertTrue(chart.mode_button.winfo_ismapped())
+        self.assertNotIn(chart.mode_button, chart.actions.winfo_children())
+        self.assertEqual({point.uuid for point in chart.scene.points}, {"GPU-1"})
+        window = app.open_window(chart)
+        self.assertEqual(app.selected_uuid(window.gpu_choice), "GPU-1")
+        window.close()
+
+    def test_combined_usage_sums_vram_and_averages_gpu_load_for_selected_cards(self):
+        app = self.app
+        latest = app.history[-1]
+        now = time.monotonic()
+        app.accept(Snapshot(now, time.time(), latest.readings), save=False)
+        app.accept_system(SystemSnapshot(now, time.time(), {
+            "cpu:total": 25, "ram:used_pct": 50, "ram:used": 32, "ram:total": 64,
+        }))
+        app.sidebar.buttons["overview"].invoke()
+        overview = app.usage_overview
+        self.pump()
+        self.assertEqual(overview.values["vram:percent"].cget("text"), "39.0 / 60 GiB")
+        overview.set_gpus({"GPU-0", "GPU-1"})
+        self.pump()
+        self.assertEqual(overview.values["vram:percent"].cget("text"), "25.0 / 48 GiB")
+        self.assertEqual(overview.values["gpu:average"].cget("text"), "65.0%")
+        self.assertEqual(overview.values["cpu:total"].cget("text"), "25.0%")
+        self.assertEqual(overview.values["ram:used_pct"].cget("text"), "32.0 / 64 GiB")
+        self.assertIsNotNone(overview.photo)
+
+    def test_scrollbars_stay_inside_live_and_replay_charts_without_resizing_the_plot(self):
+        app = self.app
+        self.assertEqual(app.page_scrollbar.winfo_manager(), "place")
+        for chart in (app.charts[0], app.replay_charts[0]):
+            if chart is app.replay_charts[0]:
+                app.show_replay()
+                self.pump()
+            size = (chart.canvas.winfo_width(), chart.canvas.winfo_height())
+            chart.zoom_by(2)
+            self.pump()
+            self.assertEqual(chart.time_scrollbar.winfo_manager(), "place")
+            self.assertEqual((chart.canvas.winfo_width(), chart.canvas.winfo_height()), size)
+            chart.reset_zoom()
+            self.pump()
+            self.assertFalse(chart.time_scrollbar.winfo_manager())
+            self.assertEqual((chart.canvas.winfo_width(), chart.canvas.winfo_height()), size)
+
+    def test_pinned_samples_scroll_inside_the_popup(self):
+        chart = self.app.charts[0]
+        for snapshot in list(self.app.history)[-8:]:
+            chart.pins.add(snapshot, "GPU-0")
+        self.pump()
+        popup = chart.sample_panel
+        self.app.update_idletasks()
+        self.assertTrue(popup.winfo_ismapped())
+        size = (popup.winfo_width(), popup.winfo_height())
+        self.assertEqual(popup.scrollbar.winfo_manager(), "place")
+        popup.scroll(SimpleNamespace(delta=-120))
+        self.app.update()
+        self.assertGreater(popup.details.scroll_offset, 0)
+        self.assertEqual((popup.winfo_width(), popup.winfo_height()), size)
+
+    def test_sidebar_routes_to_controls_and_presents_gpu_labels_without_icons(self):
+        app = self.app
+        sidebar = app.sidebar
+        self.assertFalse(app.controls_page.winfo_ismapped())
+        self.assertEqual(sidebar.buttons["live"].cget("compound"), "none")
+        labels = app.charts[0].value_labels
+        self.assertEqual(labels["GPU-0"].cget("image"), "")
+        self.assertIn("RTX 3090 · 01:00.0 ×8", labels["GPU-0"].cget("text"))
+        self.assertIn("RTX 3090 · 03:00.0 ×8", labels["GPU-1"].cget("text"))
+        sidebar.buttons["menu"].invoke()
+        self.assertEqual(sidebar.buttons["live"].cget("compound"), "left")
+        sidebar.buttons["controls"].invoke()
+        self.pump()
+        self.assertTrue(app.controls_page.winfo_ismapped())
+        self.assertTrue(app.gpu_choice.winfo_ismapped())
+        self.assertFalse(app.live_page.winfo_ismapped())
+        sidebar.buttons["live"].invoke()
+        app.update()
+        self.assertTrue(app.live_page.winfo_ismapped())
 
     @unittest.skipUnless(os.name=="nt", "Windows window manager test")
     def test_frameless_controls_preserve_minimize_maximize_restore(self):
@@ -115,7 +224,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(self.app.charts[1].focused_uuid)
         chart.value_labels["GPU-1"].invoke()
         self.assertIsNone(chart.focused_uuid)
-        self.assertIn("RTX 3090 #2", chart.value_labels["GPU-1"].cget("text"))
+        self.assertIn("RTX 3090 · 03:00.0 ×8", chart.value_labels["GPU-1"].readout)
+        self.assertEqual(chart.value_labels["GPU-1"].cget("image"), "")
         self.app.legend_labels["GPU-0"].invoke()
         self.assertTrue(all(c.focused_uuid=="GPU-0" for c in self.app.charts))
 
@@ -155,7 +265,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(menu.hex_value.get(), "#AABBCC")
         menu.color_at(50)
         self.assertEqual(menu.hex_value.get(), chart.series_color("GPU-1"))
-        self.assertEqual(set(menu.style_tiles), {"Line","Filled","Gradient","Dashed","Hatched"})
+        self.assertEqual(set(menu.style_tiles), {"Line","Filled","Gradient","Dashed","Hatched","Crosshatch","Shared load"})
         self.assertFalse(hasattr(menu, "format_tiles"))
 
     def test_main_export_menu_selects_graph_and_gpu(self):
@@ -199,10 +309,56 @@ class DashboardTests(unittest.TestCase):
     def test_mouse_zoom_has_conditional_timeline_and_reset(self):
         chart = self.app.charts[0]
         self.assertFalse(chart.time_scrollbar.winfo_manager())
+
+    def test_system_wheel_and_middle_drag_from_graph_children(self):
+        self.app.geometry("850x640")
+        self.app.show_system()
+        self.pump()
+        viewport = self.app.system_viewport
+        panel = self.app.system_panels["cpu"]
+        self.assertLess(viewport.yview()[1], 1)
+        for target in (panel.canvas, panel.sensor_button, panel.legends):
+            viewport.yview_moveto(0)
+            target.event_generate("<MouseWheel>", delta=-120)
+            self.assertGreater(viewport.yview()[0], 0)
+            target.event_generate("<MouseWheel>", delta=120)
+            self.assertEqual(viewport.yview()[0], 0)
+        chart = panel.canvas
+        for event, root_y in (("<ButtonPress-2>",400), ("<B2-Motion>",290), ("<ButtonRelease-2>",290)):
+            chart.event_generate(event, x=20, y=20, rootx=250, rooty=root_y)
+        self.assertGreater(viewport.yview()[0], 0)
+        self.assertIsNone(self.app._middle_scroll_origin)
+
+    def test_sample_popup_clears_pin_and_moves_outside_its_chart(self):
+        self.app.geometry("1400x850")
+        self.app.set_screen_layout("grid")
+        self.pump()
+        chart = self.app.charts[0]
+        point = chart.scene.points[len(chart.scene.points)//2]
+        chart.canvas.event_generate("<ButtonPress-1>", x=round(point.x), y=round(point.y))
+        chart.canvas.event_generate("<ButtonRelease-1>", x=round(point.x), y=round(point.y))
+        self.app.update_idletasks()
+        popup = chart.sample_panel
+        self.assertTrue(popup.winfo_ismapped())
+        x, y = chart.canvas.winfo_rootx()+point.x, chart.canvas.winfo_rooty()+point.y
+        self.assertFalse(popup.winfo_rootx() <= x <= popup.winfo_rootx()+popup.winfo_width()
+                         and popup.winfo_rooty() <= y <= popup.winfo_rooty()+popup.winfo_height())
+        self.assertGreater(popup.winfo_rootx()+popup.winfo_width(), chart.winfo_rootx()+chart.winfo_width())
+        px, py = popup.winfo_rootx()+15, popup.winfo_rooty()+15
+        popup.event_generate("<ButtonPress-1>", x=15, y=15, rootx=px, rooty=py)
+        popup.event_generate("<B1-Motion>", x=15, y=65, rootx=px, rooty=py+50)
+        popup.event_generate("<ButtonRelease-1>", x=15, y=15, rootx=px, rooty=py+50)
+        self.app.update_idletasks()
+        self.assertEqual(popup.winfo_rooty(), py+35)
+        chart.refresh()
+        self.assertEqual(popup.y, popup.winfo_rooty()-popup.master.winfo_rooty())
+        self.app.show_system()
+        self.app.update_idletasks()
+        self.assertFalse(popup.winfo_ismapped())
         chart.wheel(SimpleNamespace(x=250, y=70, delta=120, state=0))
         self.pump()
         self.assertGreater(chart.view.zoom, 1)
-        self.assertEqual(chart.time_scrollbar.winfo_manager(), "pack")
+        self.assertEqual(chart.time_scrollbar.winfo_manager(), "place")
         chart.pan_time("moveto", 0)
         self.assertGreater(chart.view.lag, 0)
         chart.reset_zoom()
@@ -211,6 +367,8 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(chart.time_scrollbar.winfo_manager())
 
     def test_dark_selector_commits_selection_and_closes(self):
+        self.app.show_controls()
+        self.app.update()
         self.assertIsInstance(self.app.window_choice, DarkSelect)
         menu = SelectMenu(self.app.window_choice)
         menu.choose(list(self.app.window_choice.cget('values')).index('5 minutes'))
@@ -235,8 +393,8 @@ class DashboardTests(unittest.TestCase):
         window.close()
         self.assertFalse(self.app.detached)
         # Right-click a visible inspector row removes exactly that pin.
-        (left, top, right, bottom), label = chart.scene.rows[0]
-        chart.right_click(SimpleNamespace(x=(left+right)/2, y=(top+bottom)/2))
+        (left, top, right, bottom), label = chart.sample_panel.details.rows[0]
+        chart.sample_panel.remove(SimpleNamespace(x=(left+right)/2, y=(top+bottom)/2))
         self.assertFalse(chart.pins.pins)
         self.app.toggle_pause()
         frozen = self.app.context(self.app.gpu_choice, self.app.window_choice)[5]

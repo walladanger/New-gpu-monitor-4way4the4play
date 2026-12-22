@@ -65,12 +65,12 @@ def configure_logging():
         try:
             _probe(requested)
         except OSError:
-            requested=Path(tempfile.gettempdir())/'GPU-Live-Graphs-logs'
+            requested=Path(tempfile.gettempdir())/'New-gpu-monitor-4way4the4play-logs'
             _probe(requested)
     _directory=_next_folder=requested
     session=datetime.now().strftime('%Y%m%d-%H%M%S-%f')+f'-{os.getpid()}'
-    _log_path=requested/f'GPU-Live-Graphs-{session}.log'
-    _native_path=requested/f'GPU-Live-Graphs-{session}-native.log'
+    _log_path=requested/f'New-gpu-monitor-4way4the4play-{session}.log'
+    _native_path=requested/f'New-gpu-monitor-4way4the4play-{session}-native.log'
     logger=logging.getLogger('gpu_live_graphs')
     logger.setLevel(logging.INFO)
     handler=RotatingFileHandler(_log_path,maxBytes=10_000_000,backupCount=2,encoding='utf-8')
@@ -85,7 +85,7 @@ def configure_logging():
     sys.excepthook=unhandled
     threading.excepthook=lambda args:unhandled(args.exc_type,args.exc_value,args.exc_traceback)
     _configured=True
-    logger.info('phase=pre_import Starting GPU Live Graphs Python=%s PID=%s log=%s',sys.version.split()[0],os.getpid(),_log_path)
+    logger.info('phase=pre_import Starting New-gpu-monitor-4way4the4play Python=%s PID=%s log=%s',sys.version.split()[0],os.getpid(),_log_path)
     if _warning:
         logger.warning(_warning)
     pulse()

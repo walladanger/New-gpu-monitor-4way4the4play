@@ -12,6 +12,8 @@ Open the [0.8.0 preview release](https://github.com/walladanger/New-gpu-monitor-
 
 These packages include Python, Tk, Pillow and psutil. An NVIDIA driver providing `nvidia-smi` is required; Python, a CUDA Toolkit, and an API key are not. The build is currently unsigned.
 
+The published 0.8.0 preview above retains the former app name. A build from the current source produces `New-gpu-monitor-4way4the4play-0.8.0-Setup.exe` and `New-gpu-monitor-4way4the4play.exe`. Fresh installs use `%LOCALAPPDATA%\Programs\New-gpu-monitor-4way4the4play`; upgrades may keep their previous install location. Existing history and preferences remain in the legacy `%LOCALAPPDATA%\GPU Live Graphs` data folder.
+
 ## Install and update
 
 1. Close existing GPU Live Graphs windows.

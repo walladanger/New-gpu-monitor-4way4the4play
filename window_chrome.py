@@ -1,17 +1,25 @@
 """Frameless Tk window controls and real resize grips.
 
-No Python callback is installed into the Win32 window procedure. Windows calls
-are limited to style flags, monitor bounds, placement and minimize/restore.
+No Python callback is installed into the Win32 window procedure. The compositor
+owns the optional glass material and rounded frame.
 """
 from ui_resources import PhotoImage
 import ctypes
 import os
+import time
 import tkinter as tk
 from ctypes import wintypes
 
 from PIL import Image,ImageDraw
 
-BG,TEXT,MUTED = "#10151d","#e9eff7","#9baabe"
+from graph_scene import BG, TEXT, MUTED, GRID, COLORS
+
+DWMWA_WINDOW_CORNER_PREFERENCE = 33
+DWMWCP_DONOTROUND = 1
+DWMWCP_ROUNDSMALL = 3
+WCA_ACCENT_POLICY = 19
+ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
+ACRYLIC_TINT = 0xE7090807  # ABGR, nearly black with a little desktop showing through.
 
 
 def edge_hit_test(rect,x,y,grip=7,maximized=False):
@@ -52,6 +60,31 @@ class MonitorInfo(ctypes.Structure):
     _fields_=[("cbSize",wintypes.DWORD),("rcMonitor",wintypes.RECT),("rcWork",wintypes.RECT),("dwFlags",wintypes.DWORD)]
 
 
+class CompositionAttribute(ctypes.Structure):
+    _fields_ = [("attribute", ctypes.c_int), ("value", ctypes.c_void_p),
+                ("size", ctypes.c_size_t)]
+
+
+class HighContrast(ctypes.Structure):
+    _fields_ = [("size", wintypes.UINT), ("flags", wintypes.DWORD),
+                ("scheme", wintypes.LPWSTR)]
+
+
+def transparency_allowed(user):
+    import winreg
+
+    contrast = HighContrast()
+    contrast.size = ctypes.sizeof(contrast)
+    if user.SystemParametersInfoW(0x0042, contrast.size, ctypes.byref(contrast), 0) and contrast.flags & 1:
+        return False
+    try:
+        path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as settings:
+            return bool(winreg.QueryValueEx(settings, "EnableTransparency")[0])
+    except OSError:
+        return True
+
+
 class WindowChrome:
     def __init__(self,window,header,drag_widgets=()):
         self.window,self.header=window,header
@@ -61,6 +94,9 @@ class WindowChrome:
         self.last_normal_bounds=None
         self._drag=None
         self._grab_widget=None
+        self._pending_resize=None
+        self._resize_job=None
+        self._last_resize_at=0.0
         window.overrideredirect(True)
         window.resizable(True,True)
         self.controls=tk.Frame(header,bg=BG)
@@ -76,9 +112,10 @@ class WindowChrome:
             else:
                 draw.line((4,4,13,13),fill=TEXT,width=1)
                 draw.line((13,4,4,13),fill=TEXT,width=1)
-            control=tk.Button(self.controls,text="",bg=BG,relief="flat",borderwidth=0,highlightthickness=0,
+            control=tk.Button(self.controls,text=kind.title(),bg=BG,relief="flat",borderwidth=0,
+                              highlightthickness=1,highlightbackground=BG,highlightcolor=COLORS[0],
                               padx=8,pady=6,cursor="hand2",command=action,
-                              activebackground="#56313c" if kind=="close" else "#253145")
+                              activebackground="#56313c" if kind=="close" else GRID)
             control.icon=PhotoImage(image,master=window)
             control.configure(image=control.icon)
             control.pack(side="left",padx=1)
@@ -104,7 +141,6 @@ class WindowChrome:
             except (OSError,AttributeError) as error:
                 self.error=str(error)
         self.map_binding=window.bind("<Map>",self.on_map,add="+")
-        self.configure_binding=window.bind("<Configure>",self.on_configure,add="+")
         window.bind("<Alt-F4>",lambda _:window.close(),add="+")
         self.layout_grips()
 
@@ -130,6 +166,7 @@ class WindowChrome:
         self.user.MonitorFromRect.argtypes=[ctypes.POINTER(wintypes.RECT),wintypes.DWORD]
         self.user.MonitorFromRect.restype=wintypes.HANDLE
         self.user.GetMonitorInfoW.argtypes=[wintypes.HANDLE,ctypes.POINTER(MonitorInfo)]
+        self.user.SystemParametersInfoW.argtypes=[wintypes.UINT,wintypes.UINT,ctypes.c_void_p,wintypes.UINT]
         self.get_style=getattr(self.user,"GetWindowLongPtrW",self.user.GetWindowLongW)
         self.get_style.argtypes=[wintypes.HWND,ctypes.c_int]
         self.get_style.restype=ctypes.c_ssize_t
@@ -139,6 +176,31 @@ class WindowChrome:
         self.native=True
         self.configure_taskbar()
 
+    def update_corners(self):
+        if not self.native:
+            return
+        try:
+            set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
+            set_attribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+            preference = ctypes.c_int(DWMWCP_DONOTROUND if self.maximized else DWMWCP_ROUNDSMALL)
+            set_attribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE,
+                          ctypes.byref(preference), ctypes.sizeof(preference))
+        except (AttributeError, OSError):
+            pass
+
+    def apply_glass(self):
+        # Tk's GDI surface can use acrylic via the Windows accent policy.
+        # Keep the charcoal palette if the compositor cannot provide it.
+        try:
+            set_composition = self.user.SetWindowCompositionAttribute
+            set_composition.argtypes = [wintypes.HWND, ctypes.POINTER(CompositionAttribute)]
+            state = ACCENT_ENABLE_ACRYLICBLURBEHIND if transparency_allowed(self.user) else 0
+            accent = (wintypes.DWORD * 4)(state, 2, ACRYLIC_TINT, 0)
+            data = CompositionAttribute(WCA_ACCENT_POLICY, ctypes.addressof(accent), ctypes.sizeof(accent))
+            set_composition(self.hwnd, ctypes.byref(data))
+        except (AttributeError, OSError):
+            pass
+
     def configure_taskbar(self):
         self.hwnd=self.user.GetAncestor(self.window.winfo_id(),2)
         # App-window style retains a taskbar entry for the borderless Tk wrapper.
@@ -147,6 +209,8 @@ class WindowChrome:
         style=self.get_style(self.hwnd,-16)
         self.set_style(self.hwnd,-16,style|0x80000|0x20000|0x10000)
         self.user.SetWindowPos(self.hwnd,None,0,0,0,0,0x1|0x2|0x4|0x10|0x20)
+        self.update_corners()
+        self.apply_glass()
 
     def on_map(self,event):
         if event.widget is self.window:
@@ -154,11 +218,9 @@ class WindowChrome:
                 self.configure_taskbar()
             self.layout_grips()
 
-    def on_configure(self,event):
-        if event.widget is self.window:
-            self.layout_grips()
-
     def layout_grips(self):
+        # Relative positions follow live geometry without re-raising eight
+        # child windows for every Configure.
         if self.maximized:
             for grip in self.grips.values():
                 grip.place_forget()
@@ -215,15 +277,30 @@ class WindowChrome:
     def begin_resize(self,event,edge):
         if not self.maximized:
             self._drag=("resize",edge,event.x_root,event.y_root,self.bounds())
+            self._last_resize_at=0.0
             self._grab_widget=event.widget
             event.widget.grab_set()
         return "break"
 
+    @property
+    def is_resizing(self):
+        return self._drag is not None and self._drag[0]=="resize"
+
     def resize_motion(self,event):
-        if self._drag and self._drag[0]=="resize":
+        if self.is_resizing:
             _,edge,x,y,bounds=self._drag
-            self.set_bounds(resized_bounds(bounds,edge,event.x_root-x,event.y_root-y,self.window.minsize()))
+            self._pending_resize=resized_bounds(bounds,edge,event.x_root-x,event.y_root-y,self.window.minsize())
+            if self._resize_job is None:
+                remaining=max(0,round(16-(time.monotonic()-self._last_resize_at)*1000))
+                self._resize_job=self.window.after(remaining,self.apply_resize)
         return "break"
+
+    def apply_resize(self):
+        self._resize_job=None
+        bounds,self._pending_resize=self._pending_resize,None
+        if bounds is not None and bounds != self.bounds():
+            self.set_bounds(bounds)
+        self._last_resize_at=time.monotonic()
 
     def begin_drag(self,event):
         self._drag=("move",None,event.x_root,event.y_root,self.bounds())
@@ -238,6 +315,7 @@ class WindowChrome:
                 fraction=(x-bounds[0])/max(1,bounds[2])
                 target=self.normal_bounds
                 self.maximized=False
+                self.update_corners()
                 bounds=(round(x-target[2]*fraction),y-min(40,y-bounds[1]),target[2],target[3])
                 self._drag=("move",None,x,y,bounds)
                 self.layout_grips()
@@ -247,11 +325,15 @@ class WindowChrome:
     def end_drag(self,event=None):
         # Very quick drags can coalesce all motion events before release.
         # Commit the final pointer position even when no B1-Motion arrived.
+        resizing=self.is_resizing
         if event is not None and self._drag:
-            if self._drag[0]=="resize":
+            if resizing:
                 self.resize_motion(event)
             else:
                 self.drag_motion(event)
+        if self._resize_job is not None:
+            self.window.after_cancel(self._resize_job)
+            self.apply_resize()
         if self._grab_widget:
             try:
                 self._grab_widget.grab_release()
@@ -259,6 +341,9 @@ class WindowChrome:
                 pass
             self._grab_widget=None
         self._drag=None
+        if resizing and event is not None:
+            self.window.ambient.schedule_paint()
+            self.window.schedule_redraw()
         return "break"
 
     def is_maximized(self):
@@ -301,6 +386,7 @@ class WindowChrome:
                     target=(rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top)
             self.maximized=True
             self.set_bounds(target)
+        self.update_corners()
         self.layout_grips()
         return "break"
 
@@ -316,6 +402,5 @@ class WindowChrome:
     def detach(self):
         self.end_drag()
         self.window.unbind("<Map>",self.map_binding)
-        self.window.unbind("<Configure>",self.configure_binding)
         self.native=False
 

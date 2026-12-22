@@ -12,6 +12,7 @@ from graph_scene import BG, PANEL, GRID, MUTED, TEXT, font, time_axis, shade_are
 from chart_view import LINE_STYLES
 
 MODE_PREFIXES={
+    "combined_percent": ("cpu:total", "gpu:average", "vram:percent", "ram:used_pct"),
     "cpu_percent": ("cpu:total","cpu:thread:"),
     "cpu_clock": ("cpu:clock",),
     "ram_percent": ("ram:used_pct",),
@@ -20,6 +21,7 @@ MODE_PREFIXES={
     "disk_capacity": ("disk:volume:",),
 }
 MODE_UNITS={
+    "combined_percent": "%",
     "cpu_percent":"%","cpu_clock":"GHz",
     "ram_percent":"%","ram_capacity":"GiB",
     "disk_rate":"MiB/s","disk_capacity":"GiB",
@@ -82,8 +84,9 @@ def render_system_graph(mode,width,height,history,selected,colors,styles,right,s
     visible=tuple(snapshot for snapshot in history if right-seconds<=snapshot.stamp<=right)
     values=[snapshot.values.get(key) for snapshot in visible for key in selected]
     finite=[v for v in values if isinstance(v,(int,float)) and math.isfinite(v) and v>=0]
-    ceiling=100 if mode in ("cpu_percent","ram_percent") else max([1]+finite)*1.12
-    if mode not in ("cpu_percent","ram_percent"):
+    percent_mode = MODE_UNITS.get(mode) == "%"
+    ceiling=100 if percent_mode else max([1]+finite)*1.12
+    if not percent_mode:
         ceiling=max(1,math.ceil(ceiling*10)/10)
     axis=font(11)
     for i in range(5):
@@ -119,12 +122,14 @@ def render_system_graph(mode,width,height,history,selected,colors,styles,right,s
             elif style=="Dashed":
                 dashed_series(draw,segment,color,2)
             else:
-                if style in ("Filled","Gradient","Hatched"):
+                if style in ("Filled","Gradient","Hatched","Crosshatch"):
                     shade_area(image,segment,color,bottom,style)
                 draw.line(segment,fill=color,width=2)
             segment.clear()
 
         for snapshot in visible:
+            if mode == "combined_percent" and key not in snapshot.values:
+                continue
             value=snapshot.values.get(key)
             if (not isinstance(value,(int,float)) or not math.isfinite(value) or
                     value<0 or (previous is not None and snapshot.stamp-previous>2.5)):

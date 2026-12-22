@@ -18,7 +18,7 @@ class ResourceMenu(GlassOverlay):
         self.offset=0
         self.stack=[]
         super().__init__(source.winfo_toplevel(),source,370,450)
-        self.bind('<Button-1>',self.click)
+        self.bind_panel_input()
         self.bind('<MouseWheel>',self.wheel)
         self.bind('<Button-4>',lambda _:self.scroll(-1))
         self.bind('<Button-5>',lambda _:self.scroll(1))
@@ -95,9 +95,7 @@ class ColorMenu(GlassOverlay):
                             relief='flat',highlightthickness=1,highlightbackground=GRID)
         self.create_window(18,55,anchor='nw',window=self.entry,width=self.width-36,height=28)
         self.trace=self.value.trace_add('write',self.edit)
-        self.bind('<Button-1>',self.click)
-        self.bind('<B1-Motion>',lambda event:self.hue(event.x) if self.sliding else None)
-        self.bind('<ButtonRelease-1>',self.release)
+        self.bind_panel_input(lambda event: self.hue(event.x) if self.sliding else None, self.release)
         self.render()
 
     def paint(self,draw):
