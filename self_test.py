@@ -100,9 +100,9 @@ def run(report_path):
                  'disk:total:read':12,'disk:total:write':3}))
         app.show_system();app.update();app.redraw();app.wait_for_renders()
         assert all(panel.photo is not None for panel in app.system_panels.values())
-        app.show_live();app.update()
+        app.show_resources();app.update()
         app.resource_heatmap.set_expanded(True)
-        app.update();app.layout_graphs();app.update();app.redraw();app.wait_for_renders()
+        app.update();app.layout_resources();app.update();app.redraw();app.wait_for_renders()
         assert all(gauge.photo is not None for gauge in app.resource_overview.gauges)
         assert app.resource_heatmap.photo is not None
         app.resource_overview.set_collapsed(True)

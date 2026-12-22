@@ -136,7 +136,7 @@ class ResourceGauge(tk.Frame):
                 return
             if picture.size!=(self.canvas.winfo_width(),self.canvas.winfo_height()):
                 self.controller.schedule_redraw()
-                return
+                return False
             self.photo=PhotoImage(picture,master=self.canvas)
             self._last_frame_key=frame_key
             self.canvas.backdrop_image=picture
@@ -293,7 +293,7 @@ class OccupancyHeatmapPanel(tk.Frame):
                 return
             if picture.size!=(self.canvas.winfo_width(),self.canvas.winfo_height()):
                 self.controller.schedule_redraw()
-                return
+                return False
             self.photo=PhotoImage(picture,master=self.canvas)
             self.canvas.backdrop_image=picture
             self.canvas.itemconfigure(self.image_item,image=self.photo)

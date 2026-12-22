@@ -248,7 +248,7 @@ class SystemPanel(tk.Frame):
                 return
             if picture.size!=(self.canvas.winfo_width(),self.canvas.winfo_height()):
                 self.controller.schedule_redraw()
-                return
+                return False
             self.photo=PhotoImage(picture,master=self.canvas)
             self.canvas.backdrop_image=picture
             self.canvas.itemconfigure(self.image_item,image=self.photo)
