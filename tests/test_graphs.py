@@ -135,6 +135,25 @@ class PaintingTests(unittest.TestCase):
         b = glass.image.getpixel((right-30, top+5))
         self.assertGreater(b[0], a[0])
 
+    def test_pinned_sample_fill_keeps_the_frosted_backdrop_visible(self):
+        store = PinStore()
+        pin = store.add(self.history[20], "GPU-a")
+        scene = Scene(Image.new("RGBA", (332, 145)))
+        paint_inspector(scene, store.pins, "power", self.colors, None, 0, pin.label,
+                        1, {"GPU-a": "RTX 3090"}, standalone=True)
+        (left, top, right, _), _ = scene.rows[0]
+        inside = right-20, top+10
+        outside = left-4, top+10
+        fill = scene.image.getpixel(inside)
+        glass = scene.image.getpixel(outside)
+        self.assertNotEqual(fill[:3], glass[:3])
+        self.assertGreater(fill[3], glass[3])
+        self.assertLess(fill[3], 255)
+        dark = Image.new("RGBA", scene.image.size, "#101216")
+        light = Image.new("RGBA", scene.image.size, "#707880")
+        self.assertNotEqual(Image.alpha_composite(dark, scene.image).getpixel(inside),
+                            Image.alpha_composite(light, scene.image).getpixel(inside))
+
     def test_focusing_dims_other_lines_without_hiding_samples(self):
         second = reading("GPU-b", "1", power=270)
         history = [Snapshot(s.stamp, s.wall_time, s.readings+(second,)) for s in self.history]

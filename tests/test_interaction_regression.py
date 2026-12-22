@@ -27,8 +27,11 @@ class InteractionRegressionTests(unittest.TestCase):
         app=Dashboard(collect=False)
         try:
             for snapshot in readings(): app.accept(snapshot)
+            app.show_gpu(None)
+            app.toggle_metric_options("utilization")
             app.update();app.layout_graphs();app.update();app.redraw();app.update()
             button=app.charts[0].value_labels['GPU-A']
+            self.assertTrue(button.winfo_ismapped())
             unmaps=[]
             button.bind('<Unmap>',lambda event:unmaps.append(event))
             for _ in range(3):
@@ -62,6 +65,8 @@ class InteractionRegressionTests(unittest.TestCase):
         app=dashboard.Dashboard(collect=False,async_render=True)
         try:
             for snapshot in readings(): app.accept(snapshot)
+            app.show_gpu(None)
+            app.toggle_metric_options("utilization")
             app.update();app.layout_graphs();app.update();app.redraw();app.wait_for_renders()
             chart=app.charts[0];control=chart.value_labels['GPU-A']
             point=chart.scene.points[-1]

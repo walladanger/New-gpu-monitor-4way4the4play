@@ -1,0 +1,18 @@
+# OpenBot Resource Monitor implementation checklist
+
+The design, source references and data definitions are in [the implementation plan](plan.md). Complete the first two items before porting the rest of the dashboard.
+
+| Done | Deliverable | Depends on | Verification |
+| --- | --- | --- | --- |
+| [ ] | Add Resource Monitor to the native right-panel launcher and Add menu. Extend the shared pane type, store, renderer and localized labels. | — | Extend the existing side-panel and channel-chat end-to-end scenarios. Open from each context, switch tabs, resize and maximize, close and reopen. Check keyboard focus and theme changes. |
+| [ ] | Ship a headless Windows collector feeding one real board-power graph through typed IPC. | Native pane | Installed build starts the helper without a console or separate Python install. All reported cards appear. Record the timestamp, UUID and watts from the same driver query and compare with the pane. Reopening creates one collector. |
+| [ ] | Add the remaining GPU rows, capability discovery, compact toolbar and card source overrides. | Live power graph | Show both 3090s and the 4070. Change global source and range, pin one card to a GPU, reorder and resize rows, reopen and verify settings. Compare narrow and maximized views with the supplied layout. |
+| [ ] | Add timestamped agent events and one workload graph. | Live power graph | Start, stop, cancel and fail a turn. Inspect the exact transitions. Replayed events do not increase counts. Missing usage is unavailable and completion-only tokens appear at the supported resolution. |
+| [ ] | Add channel views and cross-chart inspection. | GPU rows and agent events | Run two agents in one channel and one direct task for the same agent. Verify concurrency and tool counts against the event log. A pin identifies the active runs and the board measurement at the same time. |
+| [ ] | Add system/process sources and desktop app profiles. | Capability discovery | Verify CPU/RAM/disk units, worker identity, PID reuse and shared-provider labeling on Windows. Exercise profile save, GPU selection for next launch, launch, failure and unavailable-source recovery. |
+| [ ] | Port line styles, occupancy heatmaps, zoom, pan, clocks, multiple movable pins, pop-outs and middle-button scrolling. | GPU rows and agent events | Compare against the same recorded fixtures in both apps. Exercise grips, popup placement and scroll routing at narrow width and at 150% display scaling. Detached charts retain source and time range without additional collection. |
+| [ ] | Add bounded recording, Replay and exports. | Time-series and event sources | Compare replayed timestamps, coverage and values with recorded fixtures. Verify original GPU history import, pause/resume, scrub, speed, CSV units, PDF output and PNG of a selected graph. Test disk cap and restart. |
+| [ ] | Expose read-only open/view actions to OpenBot. | Native pane and source discovery | Request a named GPU, agent or channel and interval from chat. The expected pane opens with the same filters and a timestamped summary. Compare a visual snapshot with the same frozen graph. |
+| [ ] | Qualify the installed Windows build. | All above | Test a single-card workload, dual-3090 shared inference, the 4070, four to five concurrent bots, a cloud run, missing sensors and collector recovery. Measure sampling lag, UI input delays, CPU, memory, retained disk size and handle cleanup on exit. |
+
+**Checkpoints.** First demonstrate the installed power graph. Next demonstrate two overlapping agents and a channel on the same GPU timeline. At final sign-off capture narrow and maximized views, sample comparisons, replay/export results and the recorded Windows performance measurements.

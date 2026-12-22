@@ -73,6 +73,7 @@ def validate(value):
     main=view(raw)
     main.update(bounds=bounds(raw.get('bounds')),maximized=raw.get('maximized') is True,topmost=raw.get('topmost') is True)
     main['global_gpu_settings']=raw.get('global_gpu_settings') is not False
+    main['screen_layout']='grid' if raw.get('screen_layout')=='grid' else 'vertical'
     charts=raw.get('charts',{})
     main['charts']={key:view(data) for key,data in charts.items() if key in METRIC_KEYS} if isinstance(charts,dict) else {}
     modes=raw.get('replay_modes',{})

@@ -20,9 +20,11 @@ def sidebar_icon(parent, kind, color):
     if kind == "menu":
         for y in (4, 9, 14):
             line([(2, y), (16, y)])
-    elif kind == "live":
+    elif kind == "live" or kind.startswith("gpu:"):
         line([(2, 3), (2, 15), (16, 15)])
         line([(4, 11), (7, 7), (10, 9), (15, 4)])
+        if kind.startswith("gpu:"):
+            draw.rectangle((35, 36, 48, 45), fill=color)
     elif kind == "replay":
         shape(draw.ellipse, (3, 2, 16, 15))
         line([(9, 5), (9, 9), (13, 10)])
@@ -35,11 +37,11 @@ def sidebar_icon(parent, kind, color):
         shape(draw.rounded_rectangle, (2, 3, 16, 13), radius=5)
         line([(9, 13), (9, 16)])
         line([(6, 16), (12, 16)])
-    elif kind == "apps":
+    elif kind in ("apps", "layouts"):
         for x in (2, 10):
             for y in (2, 10):
                 shape(draw.rectangle, (x, y, x+5, y+5))
-    elif kind == "controls":
+    elif kind in ("controls", "overview"):
         for y, x in ((4, 6), (9, 12), (14, 8)):
             line([(2, y), (16, y)])
             line([(x, y-2), (x, y+2)])
@@ -77,14 +79,23 @@ class Sidebar(tk.Frame):
         self.tip = tk.Label(window, bg=PANEL, fg=TEXT, font=("Segoe UI", 9), padx=8, pady=4)
         self.tip._ambient_exempt = True
         self.tip_job = None
+        self.viewport = tk.Canvas(self, bg=BG, highlightthickness=0, yscrollincrement=24)
+        self.viewport.pack(fill="both", expand=True)
+        self.content = tk.Frame(self.viewport, bg=BG)
+        item = self.viewport.create_window(0, 0, anchor="nw", window=self.content)
+        self.viewport.bind("<Configure>", lambda event: self.viewport.itemconfigure(item, width=event.width))
+        self.content.bind("<Configure>", lambda _: self.viewport.configure(scrollregion=self.viewport.bbox(item)))
+        self.gpu_keys = ()
+        self.gpu_details = None
+        self.gpu_group = None
         self.add("menu", "Expand menu", self.toggle)
         self.separator()
 
     def separator(self):
-        tk.Frame(self, bg=GRID, height=1).pack(fill="x", padx=6, pady=6)
+        tk.Frame(self.content, bg=GRID, height=1).pack(fill="x", padx=6, pady=6)
 
-    def add(self, key, label, command):
-        row = tk.Frame(self, bg=BG, height=34)
+    def add(self, key, label, command, parent=None):
+        row = tk.Frame(parent or self.content, bg=BG, height=34)
         row.pack(fill="x", padx=3, pady=1)
         row.pack_propagate(False)
         control = tk.Button(row, command=command, bg=BG, fg=TEXT,
@@ -106,6 +117,34 @@ class Sidebar(tk.Frame):
         self.style(key)
         return control
 
+    def sync_gpus(self, labels, command):
+        keys = tuple(f"gpu:{uid}" for uid in labels)
+        changed = keys != self.gpu_keys
+        if changed:
+            self.hide_tip()
+            self.gpu_details.pack_forget()
+            for key in self.gpu_keys:
+                self.buttons.pop(key).master.destroy()
+                del self.labels[key], self.icons[key]
+            self.gpu_keys = keys
+            for key, uid in zip(keys, labels):
+                self.add(key, labels[uid], lambda value=uid: command(value), self.gpu_group)
+        for key, label in zip(keys, labels.values()):
+            if label != self.labels[key]:
+                self.labels[key] = label
+                self.style(key)
+        return changed
+
+    def show_gpu_details(self):
+        if self.gpu_details is None:
+            return
+        self.gpu_details.pack_forget()
+        if self.expanded and self.selected in self.gpu_keys:
+            self.gpu_details.pack(after=self.buttons[self.selected].master, fill="x", padx=(12, 3))
+        elif self.expanded and self.selected == "live":
+            self.gpu_details.pack(fill="x", padx=(12, 3), side="top", **(
+                {"before": self.buttons[self.gpu_keys[0]].master} if self.gpu_keys else {}))
+
     def style(self, key):
         selected = key == self.selected
         background = "#263641" if selected else BG
@@ -116,17 +155,19 @@ class Sidebar(tk.Frame):
 
     def select(self, key):
         previous, self.selected = self.selected, key
-        if previous:
+        if previous in self.buttons:
             self.style(previous)
         self.style(key)
+        self.show_gpu_details()
 
     def toggle(self):
         self.hide_tip()
         self.expanded = not self.expanded
-        self.configure(width=164 if self.expanded else 45)
+        self.configure(width=190 if self.expanded else 45)
         self.labels["menu"] = "Collapse menu" if self.expanded else "Expand menu"
         for key in self.buttons:
             self.style(key)
+        self.show_gpu_details()
 
     def set_paused(self, paused):
         label = "Resume" if paused else "Pause"

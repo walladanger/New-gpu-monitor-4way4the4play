@@ -563,9 +563,10 @@ class ExportMenu(GlassOverlay):
 
 
 class SlimScrollbar(tk.Canvas):
-    def __init__(self, parent, orient, command):
+    def __init__(self, parent, orient, command, *, inset=False):
         super().__init__(parent, bg=BG, highlightthickness=0, width=9, height=9)
         self.orient, self.command = orient, command
+        self.inset = inset
         self.first, self.last, self.grab_offset = 0., 1., 0.
         self.pack_options = {"side": "right", "fill": "y"} if orient=="vertical" else {"side": "bottom", "fill": "x"}
         self.bind("<Configure>", lambda _: self.draw())
@@ -578,9 +579,19 @@ class SlimScrollbar(tk.Canvas):
         self.first, self.last = float(first), float(last)
         needed = self.last-self.first < .99999
         if needed and not self.winfo_manager():
-            self.pack(**self.pack_options)
+            if self.inset:
+                if self.orient == "vertical":
+                    self.place(relx=1, rely=0, x=-2, y=4, relheight=1, height=-8, anchor="ne")
+                else:
+                    self.place(relx=0, rely=1, x=12, y=-2, relwidth=1, width=-36, anchor="sw")
+                self.tk.call("raise", self._w)
+            else:
+                self.pack(**self.pack_options)
         elif not needed and self.winfo_manager():
-            self.pack_forget()
+            if self.inset:
+                self.place_forget()
+            else:
+                self.pack_forget()
         self.draw()
 
     def length(self):

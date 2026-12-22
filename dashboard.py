@@ -32,6 +32,7 @@ from replay import ReplayTrack
 from system_data import SystemCollector, SystemSnapshot
 from system_view import SystemPanel
 from system_graph import series_label
+from usage_overview import UsageOverview
 from resource_overview import ResourceOverview, OccupancyHeatmapPanel
 from apps_tab import AppsTab
 from ui_resources import PhotoImage,BooleanVar,drain_resources,preview_canvas_resize
@@ -41,6 +42,7 @@ WINDOWS = {"30 seconds":30,"1 minute":60,"2 minutes":120,"5 minutes":300,"10 min
            "15 minutes":900,"30 minutes":1800,"45 minutes":2700,"1 hour":3600}
 
 CHART_HEIGHT = {1: 380, 2: 340}
+SCREEN_LAYOUTS = {"vertical": "Vertical stack", "grid": "Four-panel grid"}
 LIVE_CHART_MIN_WIDTH = 300
 LIVE_CHART_MIN_HEIGHT = 220
 LIVE_CHART_GAP = 6
@@ -91,6 +93,9 @@ class SamplePanel(FloatingPanel):
         super().__init__(parent, bg=PANEL, highlightthickness=0)
         self.chart = chart
         self.item = self.create_image(0, 0, anchor="nw")
+        self.scrollbar = SlimScrollbar(self, "vertical", self.pan_samples, inset=True)
+        self.scrollbar.configure(bg="#101620")
+        self.scrollbar.bind("<MouseWheel>", self.scroll)
         self.manually_placed = False
         self.bind("<Button-1>", self.press)
         self.bind("<B1-Motion>", self.move_panel)
@@ -119,6 +124,11 @@ class SamplePanel(FloatingPanel):
             self.x, self.y = beside_point(bounds,(width,height),(px+ox,py+oy),(ox,ox+canvas.winfo_width()))
         self.place(x=self.x, y=self.y, width=width, height=height)
         self.tk.call("raise", self._w)
+        total = self.details.scroll_max + self.details.scroll_view_height
+        offset = self.details.scroll_offset
+        self.scrollbar.set(offset/total, (offset+self.details.scroll_view_height)/total)
+        if self.details.scroll_max:
+            self.scrollbar.place_configure(y=self.header, relheight=0, height=self.details.scroll_view_height)
         self.paint_details()
 
     def paint_details(self):
@@ -148,14 +158,19 @@ class SamplePanel(FloatingPanel):
         return "break"
 
     def scroll(self, event):
-        self.chart.row_offset = max(0, min(self.details.scroll_max,
-                                          self.details.scroll_offset + (-42 if event.delta > 0 else 42)))
+        offset = min(self.chart.row_offset, self.details.scroll_max)
+        self.chart.row_offset = max(0, min(self.details.scroll_max, offset + (-42 if event.delta > 0 else 42)))
         self.chart.refresh()
         return "break"
 
+    def pan_samples(self, _action, fraction):
+        total = self.details.scroll_max + self.details.scroll_view_height
+        self.chart.row_offset = min(self.details.scroll_max, round(fraction*total))
+        self.chart.refresh()
+
 
 class Chart(tk.Frame):
-    def __init__(self, parent, controller, key, title, unit, detachable=True, pins=None):
+    def __init__(self, parent, controller, key, title, unit, detachable=True, pins=None, sidebar=None):
         super().__init__(parent, bg=BG)
         self._ambient_exempt = True
         self.card = tk.Canvas(self, bg=BG, borderwidth=0, highlightthickness=0, takefocus=False)
@@ -164,6 +179,7 @@ class Chart(tk.Frame):
                                                      smooth=True, splinesteps=12)
         self.card.bind("<Configure>", self.draw_card)
         self.controller, self.key, self.title, self.unit = controller, key, title, unit
+        self.sidebar_options = sidebar
         self.pins = pins if pins is not None else PinStore()
         self.value_labels = {}
         self.scene, self.photo = None, None
@@ -194,21 +210,28 @@ class Chart(tk.Frame):
             self.popout.pack(side="right", padx=(6, 0))
         button(actions, "+", lambda: self.zoom_by(1.25)).pack(side="right", padx=1)
         button(actions, "−", lambda: self.zoom_by(1/1.25)).pack(side="right", padx=1)
-        self.clock_button = clock_button(actions, self.toggle_time_mode)
-        self.clock_button.pack(side="right", padx=3)
-        self.zoom_reset = button(actions, "1×", self.reset_zoom)
+        self.zoom_reset = button(actions, "1x", self.reset_zoom)
         self.zoom_reset.configure(padx=6)
         self.zoom_reset.pack(side="right", padx=(6, 0))
-        self.mode_button = button(actions, "Line ▾", self.open_graph_mode)
+        options = actions
+        if sidebar is not None:
+            options = tk.Frame(sidebar, bg=PANEL)
+            options.pack(fill="x")
+        self.clock_button = clock_button(options, self.toggle_time_mode)
+        self.clock_button.pack(side="right", padx=3)
+        self.mode_button = button(options, "Line \u25be", self.open_graph_mode)
         self.mode_button.pack(side="right", padx=(4, 0))
-        tk.Label(actions, text=unit, bg=PANEL, fg=MUTED,
+        tk.Label(options, text=unit, bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 10)).pack(side="right")
         for control in actions.winfo_children():
             if isinstance(control, tk.Button):
                 control.configure(padx=3, pady=1)
-        self.values = tk.Frame(heading, bg=PANEL)
-        self.values.grid(row=0, column=1, sticky="w", padx=(8, 0))
-        self.time_scrollbar = SlimScrollbar(self, "horizontal", self.pan_time)
+        self.values = tk.Frame(sidebar if sidebar is not None else heading, bg=PANEL)
+        if sidebar is not None:
+            self.values.pack(fill="x")
+        else:
+            self.values.grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self.time_scrollbar = SlimScrollbar(self, "horizontal", self.pan_time, inset=True)
         self.canvas = tk.Canvas(self, bg=PANEL, highlightthickness=0, height=220)
         self.canvas._ambient_own_surface = True
         self.canvas.pack(fill="both", expand=True, padx=10, pady=(1, 8))
@@ -454,11 +477,13 @@ class Chart(tk.Frame):
                 control._value_configuration = configuration
         # Keep text identifiers and graph actions visible on compact cards.
         cell = max((self.value_labels[uid].winfo_reqwidth()+6 for uid in ids), default=1)
-        width = self.heading.winfo_width()
-        inline = cell*len(ids) <= width-self.actions.winfo_reqwidth()-self.caption.winfo_reqwidth()-14
-        self.values.grid_configure(row=0 if inline else 1, column=1 if inline else 0,
-                                   columnspan=1 if inline else 3, padx=(8, 0) if inline else 0)
-        columns = max(1, width//cell)
+        columns = 1
+        if self.sidebar_options is None:
+            width = self.heading.winfo_width()
+            inline = cell*len(ids) <= width-self.actions.winfo_reqwidth()-self.caption.winfo_reqwidth()-14
+            self.values.grid_configure(row=0 if inline else 1, column=1 if inline else 0,
+                                       columnspan=1 if inline else 3, padx=(8, 0) if inline else 0)
+            columns = max(1, width//cell)
         for index, uid in enumerate(ids):
             position=(index//columns,index%columns)
             if getattr(self.value_labels[uid],'_grid_position',None)!=position or not self.value_labels[uid].winfo_manager():
@@ -662,6 +687,8 @@ class Dashboard(tk.Tk):
         self.data_dir=Path(data_dir) if data_dir is not None else (data_directory() if persist_enabled or preferences_enabled else None)
         self.preferences=Preferences(self.data_dir/'preferences.json') if preferences_enabled else None
         self.saved_preferences=self.preferences.load() if self.preferences else {}
+        self.screen_layout = self.saved_preferences.get('main', {}).get('screen_layout', 'vertical')
+        self.preset_sizes = {}
         self.preference_job=None
         self.preferences_error=('Preferences: '+self.preferences.error) if self.preferences and self.preferences.error else None
         self.store=HistoryStore(self.data_dir/'history.sqlite3') if persist_enabled else None
@@ -691,7 +718,12 @@ class Dashboard(tk.Tk):
         body.pack(fill="both", expand=True, padx=7, pady=(0, 7))
         self.sidebar = Sidebar(body, self)
         self.sidebar.pack(side="left", fill="y", padx=(0, 6))
-        self.sidebar.add("live", "Live graphs", self.show_live)
+        self.sidebar.add("live", "All GPUs", lambda: self.show_gpu(None))
+        self.sidebar.gpu_group = tk.Frame(self.sidebar.content, bg=BG)
+        self.sidebar.gpu_group.pack(fill="x")
+        self.sidebar.gpu_details = tk.Frame(self.sidebar.gpu_group, bg=BG)
+        self.layout_button = self.sidebar.add("layouts", "Screen presets", self.open_screen_presets)
+        self.sidebar.add("overview", "Combined usage", lambda: self.select_page("overview"))
         self.sidebar.add("replay", "Replay", self.show_replay)
         self.sidebar.add("resources", "Resources", self.show_resources)
         self.sidebar.add("system", "System graphs", self.show_system)
@@ -710,7 +742,9 @@ class Dashboard(tk.Tk):
         self.resources_page = tk.Frame(workspace, bg=BG)
         self.controls_page = tk.Frame(workspace, bg=BG)
         self.apps_page = AppsTab(workspace, self)
+        self.usage_overview = UsageOverview(workspace, self)
         self.pages = {
+            "overview": self.usage_overview,
             "live": self.live_page, "replay": self.replay_page, "resources": self.resources_page,
             "system": self.system_page, "apps": self.apps_page, "controls": self.controls_page,
         }
@@ -719,12 +753,29 @@ class Dashboard(tk.Tk):
         self.setup_controls_page()
 
         self.viewport = tk.Canvas(self.live_page, bg=BG, highlightthickness=0)
-        self.page_scrollbar = SlimScrollbar(self.live_page, "vertical", self.viewport.yview)
+        self.page_scrollbar = SlimScrollbar(self.live_page, "vertical", self.viewport.yview, inset=True)
         self.viewport.pack(side="left", fill="both", expand=True)
-        self.viewport.configure(yscrollcommand=self.page_scrollbar.set, yscrollincrement=24)
+        self.viewport.configure(
+            yscrollcommand=lambda first, last: self.sync_graph_scrollbar(self.page_scrollbar, self.charts, first, last),
+            yscrollincrement=24,
+        )
         self.chart_area = tk.Frame(self.viewport, bg=BG)
         self.grid_item = self.viewport.create_window(0, 0, window=self.chart_area, anchor="nw")
-        self.charts = [Chart(self.chart_area, self, *metric) for metric in METRICS]
+        self.charts = []
+        self.metric_buttons, self.metric_options = {}, {}
+        self.expanded_metric = None
+        details = self.sidebar.gpu_details
+        self.live_history_button = button(details, "History", self.open_live_history)
+        self.live_history_button.pack(fill="x", pady=(2, 1))
+        for key, title, unit in METRICS:
+            control = button(details, title, lambda metric=key: self.toggle_metric_options(metric))
+            control.configure(anchor="w", padx=5, pady=2)
+            control.pack(fill="x", pady=1)
+            self.metric_buttons[key] = control
+            options = tk.Frame(details, bg=PANEL)
+            self.metric_options[key] = options
+            self.charts.append(Chart(self.chart_area, self, key, title, unit, sidebar=options))
+        self.update_live_sidebar()
         self.setup_resources_page()
         self.viewport.bind("<Configure>", self.schedule_layout)
         self._middle_scroll_origin = None
@@ -899,9 +950,13 @@ class Dashboard(tk.Tk):
         body = tk.Frame(self.replay_page, bg=BG)
         body.pack(fill="both", expand=True, padx=(18, 8))
         self.replay_viewport = tk.Canvas(body, bg=BG, highlightthickness=0)
-        self.replay_scrollbar = SlimScrollbar(body, "vertical", self.replay_viewport.yview)
+        self.replay_scrollbar = SlimScrollbar(body, "vertical", self.replay_viewport.yview, inset=True)
         self.replay_viewport.pack(side="left", fill="both", expand=True)
-        self.replay_viewport.configure(yscrollcommand=self.replay_scrollbar.set, yscrollincrement=24)
+        self.replay_viewport.configure(
+            yscrollcommand=lambda first, last: self.sync_graph_scrollbar(
+                self.replay_scrollbar, self.replay_charts, first, last),
+            yscrollincrement=24,
+        )
         self.replay_grid = tk.Frame(self.replay_viewport, bg=BG)
         self.replay_grid_item = self.replay_viewport.create_window(
             0, 0, window=self.replay_grid, anchor="nw")
@@ -979,7 +1034,7 @@ class Dashboard(tk.Tk):
     def accept_system(self,snapshot):
         self.system_history.append(snapshot)
         self.system_latest_at=snapshot.stamp
-        if self.active_tab in ("system", "resources"):
+        if self.active_tab in ("system", "resources", "overview"):
             self.schedule_redraw()
 
     def select_page(self, name):
@@ -992,7 +1047,10 @@ class Dashboard(tk.Tk):
         self.pages[self.active_tab].pack_forget()
         self.active_tab = name
         self.pages[name].pack(fill="both", expand=True)
-        self.sidebar.select(name)
+        if name == "live":
+            self.select_gpu_sidebar()
+        else:
+            self.sidebar.select(name)
         self.refresh_status()
         self.schedule_layout()
         self.schedule_redraw()
@@ -1000,6 +1058,86 @@ class Dashboard(tk.Tk):
 
     def show_live(self):
         self.select_page("live")
+
+    def select_gpu_sidebar(self):
+        uid = self.selected_uuid(self.gpu_choice)
+        key = f"gpu:{uid}"
+        key = key if key in self.sidebar.buttons else "live"
+        if key != self.sidebar.selected:
+            self.sidebar.select(key)
+        self.update_live_sidebar()
+
+    def show_gpu(self, uid):
+        index = list(self.devices).index(uid)+1 if uid is not None else 0
+        self.gpu_choice.set(self.gpu_choice.cget("values")[index])
+        self.pending_gpu = None
+        if not self.sidebar.expanded:
+            self.sidebar.toggle()
+        self.show_live()
+        self.select_gpu_sidebar()
+        self.viewport.yview_moveto(0)
+        self.schedule_redraw()
+
+    def toggle_metric_options(self, key):
+        previous, self.expanded_metric = self.expanded_metric, None
+        if previous is not None:
+            self.metric_options[previous].pack_forget()
+        if key != previous:
+            self.expanded_metric = key
+            self.metric_options[key].pack(fill="x", after=self.metric_buttons[key], pady=(0, 2))
+        self.update_live_sidebar()
+
+    def update_live_sidebar(self):
+        uid = self.selected_uuid(self.gpu_choice)
+        fresh = self.paused or (self.latest_at is not None and time.monotonic()-self.latest_at < 3)
+        reading = self.devices.get(uid) if fresh and uid in self.available else None
+        self.live_history_button.configure(text=f"History \u00b7 {self.window_choice.get()}")
+        for key, title, unit in METRICS:
+            value = getattr(reading, key, None)
+            readout = f"  {value:.1f} {unit}" if value is not None else ""
+            arrow = "\u25be" if key == self.expanded_metric else "\u25b8"
+            self.metric_buttons[key].configure(text=f"{arrow} {title}{readout}")
+
+    def open_live_history(self):
+        def select(value):
+            self.window_choice.set(value)
+            self.schedule_redraw()
+        menu = self.sidebar_menu(self.live_history_button)
+        for label in WINDOWS:
+            marker = "\u2713  " if label == self.window_choice.get() else "    "
+            menu.add_command(label=marker + label, command=lambda name=label: select(name))
+        self.post_sidebar_menu(self.live_history_button, menu)
+
+    def open_screen_presets(self):
+        menu = self.sidebar_menu(self.layout_button)
+        for key, label in SCREEN_LAYOUTS.items():
+            marker = "\u2713  " if key == self.screen_layout else "    "
+            menu.add_command(label=marker + label, command=lambda layout=key: self.set_screen_layout(layout))
+        self.post_sidebar_menu(self.layout_button, menu)
+
+    def sidebar_menu(self, source):
+        if getattr(self, "_sidebar_menu", None) is not None:
+            self._sidebar_menu.destroy()
+        self._sidebar_menu = tk.Menu(source, tearoff=False, bg=PANEL, fg=TEXT, activebackground=GRID)
+        return self._sidebar_menu
+
+    @staticmethod
+    def post_sidebar_menu(source, menu):
+        try:
+            menu.tk_popup(source.winfo_rootx()+source.winfo_width(), source.winfo_rooty())
+        finally:
+            menu.grab_release()
+
+    def set_screen_layout(self, layout):
+        if layout != self.screen_layout:
+            self.preset_sizes[self.screen_layout] = {chart.key: chart.custom_size for chart in self.charts}
+            self.screen_layout = layout
+            sizes = self.preset_sizes.get(layout, {})
+            for chart in self.charts:
+                chart.custom_size = sizes.get(chart.key)
+        self.show_live()
+        self.viewport.yview_moveto(0)
+        self.schedule_layout()
 
     def show_resources(self):
         self.select_page("resources")
@@ -1048,10 +1186,8 @@ class Dashboard(tk.Tk):
         self.replay_viewport.itemconfigure(
             self.replay_grid_item, width=width, height=content_height)
         self.replay_viewport.configure(scrollregion=(0, 0, width, content_height))
-        if content_height > height:
-            self.replay_scrollbar.pack(side="right", fill="y")
-        else:
-            self.replay_scrollbar.pack_forget()
+        if content_height <= height:
+            self.replay_viewport.yview_moveto(0)
         self.replay_status.configure(wraplength=max(350, self.winfo_width() - 48))
         self.schedule_redraw()
 
@@ -1290,6 +1426,8 @@ class Dashboard(tk.Tk):
 
     def filter_changed(self,root):
         root.pending_gpu=None
+        if root is self and self.active_tab == "live":
+            self.select_gpu_sidebar()
         root.schedule_redraw()
 
     def restore_view(self,chart,state):
@@ -1374,6 +1512,7 @@ class Dashboard(tk.Tk):
             panels={k:p.preference_state() for k,p in self.system_panels.items()},
             live_panels={k:p.preference_state() for k,p in self.live_system_panels.items()},
             heatmap=dict(metric=self.resource_heatmap.metric,window=self.resource_heatmap.range_name,expanded=self.resource_heatmap.expanded))
+        state['main']['screen_layout'] = self.screen_layout
         state['main']['replay_modes']={c.key:c.graph_mode for c in self.replay_charts}
         for window in self.detached:
             item=self.chart_preferences(window.chart)
@@ -1430,8 +1569,8 @@ class Dashboard(tk.Tk):
         width, height = self.viewport.winfo_width(), self.viewport.winfo_height()
         if width < 100 or height < 100:
             return
-        # Use the page width so a scrollbar appearing can't flip the column count.
-        columns = self.columns = 2 if self.live_page.winfo_width() >= 980 else 1
+        fits_grid = width >= 2*LIVE_CHART_MIN_WIDTH + LIVE_CHART_GAP
+        columns = self.columns = 2 if self.screen_layout == "grid" and fits_grid else 1
         rows = [self.charts[i:i+columns] for i in range(0, len(self.charts), columns)]
         manual_heights = [
             max((chart.custom_size[1] for chart in row if chart.custom_size), default=0)
@@ -1439,7 +1578,8 @@ class Dashboard(tk.Tk):
         ]
         gap = LIVE_CHART_GAP
         available_height = height - gap*(len(rows)-1)
-        auto_height = max(LIVE_CHART_MIN_HEIGHT,
+        minimum_height = CHART_HEIGHT[1] if self.screen_layout == "vertical" else LIVE_CHART_MIN_HEIGHT
+        auto_height = max(minimum_height,
                           (available_height-sum(manual_heights)) // max(1, manual_heights.count(0)))
         heights = [value or auto_height for value in manual_heights]
         heights[-1] += max(0, available_height-sum(heights))
@@ -1465,10 +1605,7 @@ class Dashboard(tk.Tk):
         content_height = y-gap
         self.viewport.itemconfigure(self.grid_item, width=width, height=content_height)
         self.viewport.configure(scrollregion=(0, 0, width, content_height))
-        if content_height > height:
-            self.page_scrollbar.pack(side="right", fill="y")
-        else:
-            self.page_scrollbar.pack_forget()
+        if content_height <= height:
             self.viewport.yview_moveto(0)
         self.schedule_redraw()
 
@@ -1489,6 +1626,11 @@ class Dashboard(tk.Tk):
         self.schedule_redraw()
 
     def scroll_viewport(self, widget):
+        ancestor = widget
+        while ancestor is not None:
+            if ancestor is self.sidebar:
+                return self.sidebar.viewport
+            ancestor = ancestor.master
         pages = {"live": (self.live_page, self.viewport),
                  "replay": (self.replay_page, self.replay_viewport),
                  "resources": (self.resources_page, self.resources_viewport),
@@ -1498,6 +1640,12 @@ class Dashboard(tk.Tk):
             if widget is page:
                 return viewport
             widget = widget.master
+
+    def sync_graph_scrollbar(self, scrollbar, charts, first, last):
+        moved = scrollbar.first != float(first)
+        scrollbar.set(first, last)
+        if moved and any(chart.sample_panel is not None for chart in charts):
+            self.schedule_redraw()
 
     def scroll_graphs(self, event):
         viewport = self.scroll_viewport(event.widget)
@@ -1561,7 +1709,11 @@ class Dashboard(tk.Tk):
                 now=self.frozen_at if self.paused else time.monotonic()
                 for panel in self.system_panels.values():
                     panel.render(history,300,now)
+            elif self.active_tab == "overview":
+                now = self.frozen_at if self.paused else time.monotonic()
+                self.usage_overview.render(now, WINDOWS[self.window_choice.get()])
             elif self.active_tab == "live" and not any(chart._resize_origin for chart in self.charts):
+                self.update_live_sidebar()
                 context = self.context(self.gpu_choice, self.window_choice)
                 for chart in self.charts:
                     chart.render(*context)
@@ -1642,6 +1794,14 @@ class Dashboard(tk.Tk):
             uid=selections[root]
             root.gpu_choice.set(names[uid] if uid in names else 'All GPUs')
             self.apply_gpu_selection(root)
+        sidebar_names = {
+            uid: f"{name} · x{self.devices[uid].pcie_width}" if self.devices[uid].pcie_width else name
+            for uid, name in names.items()
+        }
+        if self.sidebar.sync_gpus(sidebar_names, self.show_gpu):
+            self.sidebar.show_gpu_details()
+        if self.active_tab == "live":
+            self.select_gpu_sidebar()
         self.layout_legend()
         if self.active_tab == "apps" and set(self.apps_page.gpu_values.values()) != set(self.devices):
             self.apps_page.refresh()

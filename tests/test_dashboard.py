@@ -12,6 +12,7 @@ from controls import DarkSelect, QuickMenu, SelectMenu, ExportMenu
 
 from dashboard import Dashboard
 from gpu_data import Reading, Snapshot
+from system_data import SystemSnapshot
 
 
 class DashboardTests(unittest.TestCase):
@@ -39,14 +40,14 @@ class DashboardTests(unittest.TestCase):
         self.app.close()
         self.assertFalse(self.errors)
 
-    def test_resize_stacks_all_four_graphs_and_restores_grid(self):
+    def test_vertical_default_and_grid_preset_survive_window_resizing(self):
         self.app.geometry("1180x820")
         self.pump()
-        self.assertEqual(self.app.columns, 2)
-        self.app.geometry("1000x800")
-        self.pump()
         self.assertEqual(self.app.columns, 1)
-        self.assertGreater(self.app.charts[0].winfo_width(),self.app.viewport.winfo_width()-30)
+        self.assertTrue(all(chart.winfo_width() == self.app.viewport.winfo_width() for chart in self.app.charts))
+        self.app.set_screen_layout("grid")
+        self.pump()
+        self.assertEqual(self.app.columns, 2)
         self.app.geometry("500x800")
         self.pump()
         self.assertEqual(self.app.columns, 1)
@@ -59,6 +60,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_live_grid_fills_workspace_and_resizing_keeps_cards_adjacent(self):
         app = self.app
+        app.set_screen_layout("grid")
         app.geometry("1180x820")
         self.pump()
         top_left, top_right, _, bottom_right = app.charts
@@ -72,6 +74,75 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(top_left.winfo_height(), top_right.winfo_height())
         self.assertLess(top_left.winfo_width(), top_right.winfo_x())
         self.assertEqual(top_right.winfo_x()+top_right.winfo_width(), app.viewport.winfo_width())
+
+    def test_gpu_sidebar_filters_the_charts_and_expands_the_selected_row(self):
+        app = self.app
+        app.sidebar.buttons["gpu:GPU-1"].invoke()
+        self.pump()
+        self.assertEqual(app.sidebar.selected, "gpu:GPU-1")
+        self.assertTrue(app.sidebar.gpu_details.winfo_ismapped())
+        self.assertIn("RTX 3090 #2", app.sidebar.labels["gpu:GPU-1"])
+        app.metric_buttons["memory"].invoke()
+        app.update()
+        chart = app.charts[1]
+        self.assertTrue(chart.mode_button.winfo_ismapped())
+        self.assertNotIn(chart.mode_button, chart.actions.winfo_children())
+        self.assertEqual({point.uuid for point in chart.scene.points}, {"GPU-1"})
+        window = app.open_window(chart)
+        self.assertEqual(app.selected_uuid(window.gpu_choice), "GPU-1")
+        window.close()
+
+    def test_combined_usage_sums_vram_and_averages_gpu_load_for_selected_cards(self):
+        app = self.app
+        latest = app.history[-1]
+        now = time.monotonic()
+        app.accept(Snapshot(now, time.time(), latest.readings), save=False)
+        app.accept_system(SystemSnapshot(now, time.time(), {
+            "cpu:total": 25, "ram:used_pct": 50, "ram:used": 32, "ram:total": 64,
+        }))
+        app.sidebar.buttons["overview"].invoke()
+        overview = app.usage_overview
+        self.pump()
+        self.assertEqual(overview.values["vram:percent"].cget("text"), "39.0 / 60 GiB")
+        overview.set_gpus({"GPU-0", "GPU-1"})
+        self.pump()
+        self.assertEqual(overview.values["vram:percent"].cget("text"), "25.0 / 48 GiB")
+        self.assertEqual(overview.values["gpu:average"].cget("text"), "65.0%")
+        self.assertEqual(overview.values["cpu:total"].cget("text"), "25.0%")
+        self.assertEqual(overview.values["ram:used_pct"].cget("text"), "32.0 / 64 GiB")
+        self.assertIsNotNone(overview.photo)
+
+    def test_scrollbars_stay_inside_live_and_replay_charts_without_resizing_the_plot(self):
+        app = self.app
+        self.assertEqual(app.page_scrollbar.winfo_manager(), "place")
+        for chart in (app.charts[0], app.replay_charts[0]):
+            if chart is app.replay_charts[0]:
+                app.show_replay()
+                self.pump()
+            size = (chart.canvas.winfo_width(), chart.canvas.winfo_height())
+            chart.zoom_by(2)
+            self.pump()
+            self.assertEqual(chart.time_scrollbar.winfo_manager(), "place")
+            self.assertEqual((chart.canvas.winfo_width(), chart.canvas.winfo_height()), size)
+            chart.reset_zoom()
+            self.pump()
+            self.assertFalse(chart.time_scrollbar.winfo_manager())
+            self.assertEqual((chart.canvas.winfo_width(), chart.canvas.winfo_height()), size)
+
+    def test_pinned_samples_scroll_inside_the_popup(self):
+        chart = self.app.charts[0]
+        for snapshot in list(self.app.history)[-8:]:
+            chart.pins.add(snapshot, "GPU-0")
+        self.pump()
+        popup = chart.sample_panel
+        self.app.update_idletasks()
+        self.assertTrue(popup.winfo_ismapped())
+        size = (popup.winfo_width(), popup.winfo_height())
+        self.assertEqual(popup.scrollbar.winfo_manager(), "place")
+        popup.scroll(SimpleNamespace(delta=-120))
+        self.app.update()
+        self.assertGreater(popup.details.scroll_offset, 0)
+        self.assertEqual((popup.winfo_width(), popup.winfo_height()), size)
 
     def test_sidebar_routes_to_controls_and_presents_gpu_labels_without_icons(self):
         app = self.app
@@ -260,6 +331,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_sample_popup_clears_pin_and_moves_outside_its_chart(self):
         self.app.geometry("1400x850")
+        self.app.set_screen_layout("grid")
         self.pump()
         chart = self.app.charts[0]
         point = chart.scene.points[len(chart.scene.points)//2]
@@ -286,7 +358,7 @@ class DashboardTests(unittest.TestCase):
         chart.wheel(SimpleNamespace(x=250, y=70, delta=120, state=0))
         self.pump()
         self.assertGreater(chart.view.zoom, 1)
-        self.assertEqual(chart.time_scrollbar.winfo_manager(), "pack")
+        self.assertEqual(chart.time_scrollbar.winfo_manager(), "place")
         chart.pan_time("moveto", 0)
         self.assertGreater(chart.view.lag, 0)
         chart.reset_zoom()

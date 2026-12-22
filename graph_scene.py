@@ -13,7 +13,7 @@ import os
 import time
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 from gpu_data import Pin, Snapshot, METRICS, compare_pins, gpu_labels
 
@@ -67,6 +67,7 @@ class Scene:
     row_count: int = 0
     scroll_max: int = 0
     scroll_offset: int = 0
+    scroll_view_height: int = 0
     segments: list = field(default_factory=list)
     hit_index: dict = field(default_factory=dict)
     preferred_uuid: str | None = None
@@ -388,17 +389,29 @@ def paint_inspector(scene, pins, key, colors, position, row_offset, active_pin, 
     scene.row_count = max(1, body_height//row_height)
     scene.scroll_max = max(0, content_height-body_height)
     scene.scroll_offset = min(max(0, row_offset), scene.scroll_max)
+    scene.scroll_view_height = body_height
     body_top = y+header_height
-    body = image.crop((x+1, body_top, x+panel_width-1, body_top+body_height))
+    body = image.crop((x+1, body_top, x+panel_width-1, body_top+body_height)).convert("RGBA")
     body_draw = ImageDraw.Draw(body)
     row_y = -scene.scroll_offset
     for pin in pins:
         row_box = (8, row_y, panel_width-10, row_y+row_height-2)
-        if row_y+row_height-2 > 0 and row_y < body_height:
-            scene.rows.append(((x+9, body_top+max(0, row_y), x+panel_width-9,
-                                body_top+min(body_height, row_y+row_height-2)), pin.label))
+        if row_box[3] <= 0 or row_y >= body_height:
+            row_y += row_height
+            continue
+        scene.rows.append(((x+9, body_top+max(0, row_y), x+panel_width-9,
+                            body_top+min(body_height, row_box[3])), pin.label))
         color = colors[pin.uuid]
-        if active_pin == pin.label:
+        active = active_pin == pin.label
+        tint_width = row_box[2]-row_box[0]+1
+        tint_height = row_height-1
+        tint = Image.new("RGBA", (tint_width, tint_height))
+        ImageDraw.Draw(tint).rounded_rectangle(
+            (0, 0, tint_width-1, tint_height-1), radius=5,
+            fill=(*ImageColor.getcolor(color, "RGB"), 28 if active else 17),
+        )
+        body.alpha_composite(tint, dest=row_box[:2])
+        if active:
             body_draw.rounded_rectangle(row_box, radius=5, outline=color)
         reading = pin.reading
         stamp = datetime.fromtimestamp(pin.snapshot.wall_time).strftime("%H:%M:%S.%f")[:-3]
